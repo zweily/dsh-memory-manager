@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Memory Guard",
+    "description": "Dynamic session memory governance: idle eviction, schedule-aware pre-warming, active/hibernated workspace ordering, and zero-unpack catalog search."
+  }
+}

@@ -1,0 +1,41 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Lockfiles
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+
+# Build / packaging artifacts
+dist/
+build/
+out/
+*.tgz
+*.zip
+
+# Local environment overrides and secrets
+.env
+.env.*
+!.env.example
+*.local
+*.local.json
+
+# Harness local install scratch
+.dsh/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-error.log*
+
+# Editors / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Memory Guard">
+  <title>Memory Guard</title>
+  <rect x="1.5" y="1.5" width="29" height="29" rx="7.5" fill="#F2F8F7" stroke="#1E7B6D" stroke-width="1.8"/>
+  <path d="M16 6.2L23.5 9.4V15.6C23.5 20.3 20.3 24.1 16 25.8C11.7 24.1 8.5 20.3 8.5 15.6V9.4L16 6.2Z" fill="#E1F4F0" stroke="#1E7B6D" stroke-width="1.7" stroke-linejoin="round"/>
+  <path d="M11.6 16.3H14.1L15.3 13.2L17.1 18.8L18.4 16.3H20.4" stroke="#1E7B6D" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <circle cx="24.8" cy="24.8" r="2.2" fill="#2F81F7"/>
+</svg>
