@@ -3,6 +3,8 @@ import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 
+export const name = 'memory-manager'
+
 const MAX_TIMER_DELAY_MS = 2_147_483_647
 const PREWARM_POLL_CAP_MS = 30 * 60 * 1000
 const AUDIT_LIMIT = 150
@@ -52,6 +54,10 @@ function dshHome() {
 }
 
 function dataDir() {
+  return join(dshHome(), 'memory-manager')
+}
+
+function legacyDataDir() {
   return join(dshHome(), 'memory-guard')
 }
 
@@ -97,8 +103,11 @@ export function normalizeConfig(raw = {}) {
 
 function loadConfig() {
   try {
-    if (!existsSync(configPath())) return { ...DEFAULT_CONFIG }
-    return normalizeConfig(JSON.parse(readFileSync(configPath(), 'utf8')))
+    const primary = configPath()
+    const legacy = join(legacyDataDir(), 'config.json')
+    const target = existsSync(primary) ? primary : existsSync(legacy) ? legacy : ''
+    if (!target) return { ...DEFAULT_CONFIG }
+    return normalizeConfig(JSON.parse(readFileSync(target, 'utf8')))
   } catch {
     return { ...DEFAULT_CONFIG }
   }
@@ -110,16 +119,18 @@ function saveConfig(cfg) {
 }
 
 function loadPersistedState() {
+  const empty = () => ({
+    pinnedSessions: [],
+    pinnedWorkspaces: [],
+    manualHibernatedWorkspaces: [],
+    manualAwakeWorkspaces: {},
+  })
   try {
-    if (!existsSync(statePath())) {
-      return {
-        pinnedSessions: [],
-        pinnedWorkspaces: [],
-        manualHibernatedWorkspaces: [],
-        manualAwakeWorkspaces: {},
-      }
-    }
-    const raw = JSON.parse(readFileSync(statePath(), 'utf8'))
+    const primary = statePath()
+    const legacy = join(legacyDataDir(), 'state.json')
+    const target = existsSync(primary) ? primary : existsSync(legacy) ? legacy : ''
+    if (!target) return empty()
+    const raw = JSON.parse(readFileSync(target, 'utf8'))
     return {
       pinnedSessions: Array.isArray(raw.pinnedSessions) ? [...new Set(raw.pinnedSessions.filter((s) => typeof s === 'string'))] : [],
       pinnedWorkspaces: Array.isArray(raw.pinnedWorkspaces) ? [...new Set(raw.pinnedWorkspaces.filter((s) => typeof s === 'string'))] : [],
@@ -127,12 +138,7 @@ function loadPersistedState() {
       manualAwakeWorkspaces: raw.manualAwakeWorkspaces && typeof raw.manualAwakeWorkspaces === 'object' ? { ...raw.manualAwakeWorkspaces } : {},
     }
   } catch {
-    return {
-      pinnedSessions: [],
-      pinnedWorkspaces: [],
-      manualHibernatedWorkspaces: [],
-      manualAwakeWorkspaces: {},
-    }
+    return empty()
   }
 }
 
@@ -295,7 +301,7 @@ async function scanSessionDiskStats() {
   return map
 }
 
-export class MemoryGuardController {
+export class MemoryManagerController {
   constructor(ctx, initialConfig = {}) {
     this.ctx = ctx
     this.svc = {}
@@ -406,7 +412,7 @@ export class MemoryGuardController {
     }, BOOT_INIT_DELAY_MS)
     if (typeof this.bootTimer.unref === 'function') this.bootTimer.unref()
 
-    this.ctx.effect(() => () => this.stop(), 'memory-guard: lifecycle')
+    this.ctx.effect(() => () => this.stop(), 'memory-manager: lifecycle')
   }
 
   stop() {
@@ -432,7 +438,7 @@ export class MemoryGuardController {
       if (this.config.enabled && this.config.autoSortWorkspaces) {
         await this.reorderWorkspaces('startup')
       }
-      this.recordAudit('startup', 'Memory Guard initialized')
+      this.recordAudit('startup', 'Memory Manager initialized')
     } catch (err) {
       this.recordAudit('error', `Startup init warning: ${String(err?.message || err)}`)
     }
@@ -479,7 +485,7 @@ export class MemoryGuardController {
           }
         } catch {}
       }
-    }, 'memory-guard: agentLoop tracker')
+    }, 'memory-manager: agentLoop tracker')
   }
 
   patchAgentsService(childCtx, agentsSvc) {
@@ -523,7 +529,7 @@ export class MemoryGuardController {
           }
         } catch {}
       }
-    }, 'memory-guard: agents tracker')
+    }, 'memory-manager: agents tracker')
   }
 
   patchSessionController(childCtx, sessionCtrl) {
@@ -607,7 +613,7 @@ export class MemoryGuardController {
           else delete sessionCtrl.follow
         } catch {}
       }
-    }, 'memory-guard: follow tracker')
+    }, 'memory-manager: follow tracker')
   }
 
   trackHandle(sessionId, dispose, source, agent = null) {
@@ -649,7 +655,7 @@ export class MemoryGuardController {
   registerEventListeners() {
     const listen = (event, handler) => {
       try {
-        this.ctx.effect(() => this.ctx.on(event, handler), `memory-guard: on(${event})`)
+        this.ctx.effect(() => this.ctx.on(event, handler), `memory-manager: on(${event})`)
       } catch {}
     }
 
@@ -1224,7 +1230,7 @@ export class MemoryGuardController {
     }
     const tracked = this.trackedAgents.get(sessionId)
     if (!tracked || typeof tracked.dispose !== 'function') {
-      return { ok: false, error: 'Session handle is not tracked for safe disposal (started before Memory Guard)' }
+      return { ok: false, error: 'Session handle is not tracked for safe disposal (started before Memory Manager)' }
     }
 
     const activeWorkReasons = await this.inspectActiveWork(sessionId)
@@ -1951,7 +1957,7 @@ export class MemoryGuardController {
 
   async handleHttp(request) {
     const url = new URL(request.url, 'http://localhost')
-    const subPath = url.pathname.replace(/^\/memory-guard/, '') || '/'
+    const subPath = url.pathname.replace(/^\/memory-manager/, '') || '/'
     const json = (body, status = 200) =>
       new Response(JSON.stringify(body), {
         status,
@@ -1960,6 +1966,18 @@ export class MemoryGuardController {
           'cache-control': 'no-store',
         },
       })
+
+    const origin = request.headers?.get?.('origin')
+    const host = request.headers?.get?.('host')
+    if (origin && host && /^https?:\/\//i.test(origin)) {
+      try {
+        if (new URL(origin).host.toLowerCase() !== host.toLowerCase()) {
+          return json({ ok: false, error: 'Cross-origin request rejected' }, 403)
+        }
+      } catch {
+        return json({ ok: false, error: 'Invalid origin header' }, 403)
+      }
+    }
 
     // DSH WebServer `resource` routes (required for Electron IPC readResource) only allow GET/HEAD,
     // so mutations/heartbeats accept both POST JSON body and GET ?p=<encoded-json>.
@@ -2012,7 +2030,7 @@ export class MemoryGuardController {
         if (this.config.enabled && this.config.autoSortWorkspaces) {
           await this.reorderWorkspaces('config-updated')
         }
-        this.recordAudit('config', 'Updated Memory Guard configuration')
+        this.recordAudit('config', 'Updated Memory Manager configuration')
         return json({ ok: true, config: this.config })
       }
       if ((request.method === 'POST' || request.method === 'GET') && subPath === '/action') {
@@ -2082,7 +2100,7 @@ export class MemoryGuardController {
           if (this.config.enabled && this.config.autoSortWorkspaces) {
             await this.reorderWorkspaces('config-reset')
           }
-          this.recordAudit('config', 'Reset Memory Guard configuration to defaults')
+          this.recordAudit('config', 'Reset Memory Manager configuration to defaults')
           return json({ ok: true, config: this.config })
         }
         return json({ ok: false, error: `Unknown action: ${action}` }, 400)
@@ -2095,7 +2113,7 @@ export class MemoryGuardController {
 }
 
 export function apply(ctx, config = {}) {
-  const controller = new MemoryGuardController(ctx, config)
+  const controller = new MemoryManagerController(ctx, config)
   controller.start()
 
   try {
@@ -2104,10 +2122,10 @@ export function apply(ctx, config = {}) {
         () =>
           c.webServer.register({
             kind: 'prefix',
-            path: '/memory-guard',
+            path: '/memory-manager',
             resource: (request) => controller.handleHttp(request),
           }),
-        'memory-guard: web routes',
+        'memory-manager: web routes',
       )
     })
   } catch {}

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Memory Guard",
-    "description": "Dynamic session memory governance: idle eviction, schedule-aware pre-warming, active/hibernated workspace ordering, and zero-unpack catalog search."
+    "title": "Memory Manager",
+    "description": "Manage DSH session memory lifecycle from the Memory Manager sidebar panel: safe idle session unloading, schedule-aware pre-warming, active/hibernated workspace ordering, and zero-unpack catalog search."
   }
 }

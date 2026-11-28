@@ -1,13 +1,13 @@
 window.__ModuleLoader__.load({
-  id: '@local/dsh-memory-guard',
+  id: 'dsh-memory-manager',
   factory(require) {
     const React = require('react')
     const h = React.createElement
     const { useEffect, useMemo, useState, useCallback } = React
 
-    const PACKAGE_ID = '@local/dsh-memory-guard'
-    const NS = 'memoryGuard'
-    const PANEL_ID = 'memory-guard'
+    const PACKAGE_ID = 'dsh-memory-manager'
+    const NS = 'memoryManager'
+    const PANEL_ID = 'memory-manager'
 
     const zh = {
       panel: '内存管家',
@@ -131,8 +131,8 @@ window.__ModuleLoader__.load({
     }
 
     const en = {
-      panel: 'Memory Guard',
-      title: 'Memory Guard',
+      panel: 'Memory Manager',
+      title: 'Memory Manager',
       subtitle: 'Lazy session loading · Idle eviction · Schedule pre-warming · Active-first workspace ordering',
       refresh: 'Refresh',
       refreshing: 'Refreshing…',
@@ -241,7 +241,7 @@ window.__ModuleLoader__.load({
       'notice.wokeWs': 'Workspace woken and moved to active section.',
       'notice.hibernatedWs': 'Workspace hibernated & moved down ({n} idle sessions unloaded).',
       'notice.cacheCleared': 'Cleared {n} unpinned cold-read cache entries.',
-      'icon.label': 'Memory Guard',
+      'icon.label': 'Memory Manager',
       'time.now': 'just now',
       'time.sec': '{n}s',
       'time.min': '{n}m',
@@ -252,74 +252,74 @@ window.__ModuleLoader__.load({
     }
 
     const css = `
-      .mg-root{box-sizing:border-box;display:flex;flex-direction:column;height:100%;min-height:0;overflow:auto;padding:calc(var(--dsh-frame-top-clearance,0px) + 24px) 28px 40px;color:var(--dsw-alias-label-primary);font-family:inherit;}
-      .mg-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;}
-      .mg-title-wrap{display:flex;flex-direction:column;gap:4px;min-width:0;}
-      .mg-title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
-      .mg-title{margin:0;font-size:20px;line-height:28px;font-weight:600;color:var(--dsw-alias-label-primary);}
-      .mg-subtitle{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);}
-      .mg-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
-      .mg-btn{appearance:none;padding:5px 11px;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;white-space:nowrap;cursor:pointer;transition:background 120ms,border-color 120ms;}
-      .mg-btn:hover:not(:disabled){background:var(--dsw-alias-bg-overlay);border-color:var(--dsw-alias-brand-primary);}
-      .mg-btn:disabled{opacity:0.5;cursor:default;}
-      .mg-btn.is-primary{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary);}
-      .mg-btn.is-warn{border-color:var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-state-warn-primary);}
-      .mg-btn.is-danger{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary);}
-      .mg-btn.is-sm{padding:3px 8px;font-size:11.5px;}
-      .mg-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:11px;line-height:16px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2);white-space:nowrap;}
-      .mg-pill.is-ok{border-color:#2da44e;color:#2da44e;background:rgba(45,164,78,0.1);}
-      .mg-pill.is-info{border-color:#2f81f7;color:#2f81f7;background:rgba(47,129,247,0.1);}
-      .mg-pill.is-warn{border-color:#d29922;color:#d29922;background:rgba(210,153,34,0.12);}
-      .mg-pill.is-danger{border-color:#f85149;color:#f85149;background:rgba(248,81,73,0.12);}
-      .mg-pill.is-violet{border-color:#a371f7;color:#a371f7;background:rgba(163,113,247,0.12);}
-      .mg-dot{width:6px;height:6px;border-radius:999px;background:currentColor;}
-      .mg-banner{margin-top:12px;padding:8px 12px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);}
-      .mg-banner.is-ok{border-color:#2da44e;color:#2da44e;}
-      .mg-banner.is-warn{border-color:#d29922;color:#d29922;}
-      .mg-banner.is-error{border-color:#f85149;color:#f85149;}
-      .mg-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin-top:14px;}
-      .mg-stat{padding:11px 13px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);display:flex;flex-direction:column;gap:4px;}
-      .mg-stat-label{font-size:11.5px;color:var(--dsw-alias-label-secondary);}
-      .mg-stat-val{font-size:19px;font-weight:700;line-height:24px;color:var(--dsw-alias-label-primary);}
-      .mg-stat-sub{font-size:11px;color:var(--dsw-alias-label-secondary);}
-      .mg-bar-wrap{height:6px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);overflow:hidden;margin-top:4px;}
-      .mg-bar-fill{height:100%;border-radius:999px;transition:width 240ms ease;}
-      .mg-tabs{display:flex;align-items:center;gap:4px;margin-top:16px;padding-bottom:10px;border-bottom:1px solid var(--dsw-alias-border-l1);flex-wrap:wrap;}
-      .mg-tab{appearance:none;padding:7px 13px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:18px;cursor:pointer;}
-      .mg-tab:hover{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);}
-      .mg-tab.is-active{border-color:var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-weight:500;}
-      .mg-body{display:flex;flex-direction:column;gap:14px;margin-top:14px;}
-      .mg-section-title{margin:0;font-size:13.5px;font-weight:600;color:var(--dsw-alias-label-primary);display:flex;align-items:center;justify-content:space-between;gap:8px;}
-      .mg-hint{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);padding:8px 11px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);}
-      .mg-list{display:flex;flex-direction:column;gap:8px;}
-      .mg-card{padding:11px 13px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);display:flex;flex-direction:column;gap:7px;}
-      .mg-card:hover{background:var(--dsw-alias-bg-layer-2);}
-      .mg-card.is-hibernated{opacity:0.86;border-style:dashed;}
-      .mg-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;}
-      .mg-card-main{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1;}
-      .mg-card-title{font-size:13.5px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-      .mg-card-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11.5px;color:var(--dsw-alias-label-secondary);}
-      .mg-card-actions{display:flex;flex-wrap:wrap;gap:6px;flex:none;align-items:center;}
-      .mg-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
-      .mg-input{box-sizing:border-box;flex:1;min-width:220px;padding:7px 11px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;}
-      .mg-filter-row{display:flex;flex-wrap:wrap;gap:5px;}
-      .mg-filter-chip{appearance:none;padding:4px 9px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;cursor:pointer;}
-      .mg-filter-chip.is-active{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary);background:rgba(47,129,247,0.1);}
-      .mg-ws-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:9px;}
-      .mg-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;padding:12px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);}
-      .mg-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dsw-alias-label-secondary);}
-      .mg-field.is-toggle{flex-direction:row;align-items:center;gap:8px;color:var(--dsw-alias-label-primary);padding:4px 0;}
-      .mg-num{box-sizing:border-box;width:100%;padding:5px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px;}
-      .mg-audit{display:flex;flex-direction:column;gap:4px;max-height:320px;overflow:auto;padding:8px 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:9px;background:var(--dsw-alias-bg-layer-1);font-family:ui-monospace,Consolas,monospace;font-size:11.5px;}
-      .mg-audit-row{display:flex;gap:8px;line-height:18px;color:var(--dsw-alias-label-secondary);word-break:break-word;}
-      .mg-audit-time{flex:none;opacity:0.75;}
-      .mg-audit-kind{flex:none;min-width:86px;color:var(--dsw-alias-brand-primary);}
-      .mg-empty{padding:24px 16px;text-align:center;border:1px dashed var(--dsw-alias-border-l1);border-radius:10px;font-size:12.5px;color:var(--dsw-alias-label-secondary);}
-      .mg-icon-wrap{position:relative;display:inline-flex;align-items:center;justify-content:center;}
-      .mg-icon-badge{position:absolute;top:-3px;right:-5px;box-sizing:border-box;min-width:14px;height:14px;padding:0 3px;border-radius:999px;font-size:9px;line-height:12px;text-align:center;font-weight:700;background:var(--dsw-alias-bg-base);}
-      .mg-icon-badge.is-normal{border:1px solid #1E7B6D;color:#1E7B6D;}
-      .mg-icon-badge.is-warn{border:1px solid #d29922;color:#d29922;}
-      .mg-icon-badge.is-high{border:1px solid #f85149;color:#f85149;}
+      .mm-root{box-sizing:border-box;display:flex;flex-direction:column;height:100%;min-height:0;overflow:auto;padding:calc(var(--dsh-frame-top-clearance,0px) + 24px) 28px 40px;color:var(--dsw-alias-label-primary);font-family:inherit;}
+      .mm-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;}
+      .mm-title-wrap{display:flex;flex-direction:column;gap:4px;min-width:0;}
+      .mm-title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+      .mm-title{margin:0;font-size:20px;line-height:28px;font-weight:600;color:var(--dsw-alias-label-primary);}
+      .mm-subtitle{margin:0;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);}
+      .mm-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+      .mm-btn{appearance:none;padding:5px 11px;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;line-height:18px;white-space:nowrap;cursor:pointer;transition:background 120ms,border-color 120ms;}
+      .mm-btn:hover:not(:disabled){background:var(--dsw-alias-bg-overlay);border-color:var(--dsw-alias-brand-primary);}
+      .mm-btn:disabled{opacity:0.5;cursor:default;}
+      .mm-btn.is-primary{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary);}
+      .mm-btn.is-warn{border-color:var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-state-warn-primary);}
+      .mm-btn.is-danger{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary);}
+      .mm-btn.is-sm{padding:3px 8px;font-size:11.5px;}
+      .mm-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:11px;line-height:16px;border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);background:var(--dsw-alias-bg-layer-2);white-space:nowrap;}
+      .mm-pill.is-ok{border-color:#2da44e;color:#2da44e;background:rgba(45,164,78,0.1);}
+      .mm-pill.is-info{border-color:#2f81f7;color:#2f81f7;background:rgba(47,129,247,0.1);}
+      .mm-pill.is-warn{border-color:#d29922;color:#d29922;background:rgba(210,153,34,0.12);}
+      .mm-pill.is-danger{border-color:#f85149;color:#f85149;background:rgba(248,81,73,0.12);}
+      .mm-pill.is-violet{border-color:#a371f7;color:#a371f7;background:rgba(163,113,247,0.12);}
+      .mm-dot{width:6px;height:6px;border-radius:999px;background:currentColor;}
+      .mm-banner{margin-top:12px;padding:8px 12px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);}
+      .mm-banner.is-ok{border-color:#2da44e;color:#2da44e;}
+      .mm-banner.is-warn{border-color:#d29922;color:#d29922;}
+      .mm-banner.is-error{border-color:#f85149;color:#f85149;}
+      .mm-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin-top:14px;}
+      .mm-stat{padding:11px 13px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);display:flex;flex-direction:column;gap:4px;}
+      .mm-stat-label{font-size:11.5px;color:var(--dsw-alias-label-secondary);}
+      .mm-stat-val{font-size:19px;font-weight:700;line-height:24px;color:var(--dsw-alias-label-primary);}
+      .mm-stat-sub{font-size:11px;color:var(--dsw-alias-label-secondary);}
+      .mm-bar-wrap{height:6px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);overflow:hidden;margin-top:4px;}
+      .mm-bar-fill{height:100%;border-radius:999px;transition:width 240ms ease;}
+      .mm-tabs{display:flex;align-items:center;gap:4px;margin-top:16px;padding-bottom:10px;border-bottom:1px solid var(--dsw-alias-border-l1);flex-wrap:wrap;}
+      .mm-tab{appearance:none;padding:7px 13px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:13px;line-height:18px;cursor:pointer;}
+      .mm-tab:hover{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);}
+      .mm-tab.is-active{border-color:var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-weight:500;}
+      .mm-body{display:flex;flex-direction:column;gap:14px;margin-top:14px;}
+      .mm-section-title{margin:0;font-size:13.5px;font-weight:600;color:var(--dsw-alias-label-primary);display:flex;align-items:center;justify-content:space-between;gap:8px;}
+      .mm-hint{font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary);padding:8px 11px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);}
+      .mm-list{display:flex;flex-direction:column;gap:8px;}
+      .mm-card{padding:11px 13px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);display:flex;flex-direction:column;gap:7px;}
+      .mm-card:hover{background:var(--dsw-alias-bg-layer-2);}
+      .mm-card.is-hibernated{opacity:0.86;border-style:dashed;}
+      .mm-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;}
+      .mm-card-main{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1;}
+      .mm-card-title{font-size:13.5px;font-weight:500;color:var(--dsw-alias-label-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+      .mm-card-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:11.5px;color:var(--dsw-alias-label-secondary);}
+      .mm-card-actions{display:flex;flex-wrap:wrap;gap:6px;flex:none;align-items:center;}
+      .mm-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+      .mm-input{box-sizing:border-box;flex:1;min-width:220px;padding:7px 11px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:13px;}
+      .mm-filter-row{display:flex;flex-wrap:wrap;gap:5px;}
+      .mm-filter-chip{appearance:none;padding:4px 9px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:11.5px;cursor:pointer;}
+      .mm-filter-chip.is-active{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary);background:rgba(47,129,247,0.1);}
+      .mm-ws-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:9px;}
+      .mm-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;padding:12px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-layer-1);}
+      .mm-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dsw-alias-label-secondary);}
+      .mm-field.is-toggle{flex-direction:row;align-items:center;gap:8px;color:var(--dsw-alias-label-primary);padding:4px 0;}
+      .mm-num{box-sizing:border-box;width:100%;padding:5px 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font:inherit;font-size:12.5px;}
+      .mm-audit{display:flex;flex-direction:column;gap:4px;max-height:320px;overflow:auto;padding:8px 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:9px;background:var(--dsw-alias-bg-layer-1);font-family:ui-monospace,Consolas,monospace;font-size:11.5px;}
+      .mm-audit-row{display:flex;gap:8px;line-height:18px;color:var(--dsw-alias-label-secondary);word-break:break-word;}
+      .mm-audit-time{flex:none;opacity:0.75;}
+      .mm-audit-kind{flex:none;min-width:86px;color:var(--dsw-alias-brand-primary);}
+      .mm-empty{padding:24px 16px;text-align:center;border:1px dashed var(--dsw-alias-border-l1);border-radius:10px;font-size:12.5px;color:var(--dsw-alias-label-secondary);}
+      .mm-icon-wrap{position:relative;display:inline-flex;align-items:center;justify-content:center;}
+      .mm-icon-badge{position:absolute;top:-3px;right:-5px;box-sizing:border-box;min-width:14px;height:14px;padding:0 3px;border-radius:999px;font-size:9px;line-height:12px;text-align:center;font-weight:700;background:var(--dsw-alias-bg-base);}
+      .mm-icon-badge.is-normal{border:1px solid #1E7B6D;color:#1E7B6D;}
+      .mm-icon-badge.is-warn{border:1px solid #d29922;color:#d29922;}
+      .mm-icon-badge.is-high{border:1px solid #f85149;color:#f85149;}
     `
 
     function installStyles() {
@@ -419,7 +419,7 @@ window.__ModuleLoader__.load({
         loading = true
         emit()
         try {
-          const resp = await fetch(`/memory-guard/status?_=${Date.now()}`, { credentials: 'same-origin' })
+          const resp = await fetch(`/memory-manager/status?_=${Date.now()}`, { credentials: 'same-origin' })
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
           data = await resp.json()
           error = ''
@@ -555,7 +555,7 @@ window.__ModuleLoader__.load({
       return ids
     }
 
-    function MemoryGuardIcon(props) {
+    function MemoryManagerIcon(props) {
       const t = typeof props.t === 'function' ? props.t : (k) => k
       const size = typeof props.size === 'number' && props.size > 0 ? props.size : 22
       const store = props.store
@@ -593,7 +593,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'span',
-        { className: 'mg-icon-wrap', style: { width: size, height: size } },
+        { className: 'mm-icon-wrap', style: { width: size, height: size } },
         h(
           'svg',
           {
@@ -608,16 +608,17 @@ window.__ModuleLoader__.load({
             role: 'img',
             'aria-label': t('icon.label'),
           },
-          h('path', { d: 'M12 3l7 3v5.5c0 4.4-3 7.9-7 9.5-4-1.6-7-5.1-7-9.5V6l7-3z' }),
-          h('path', { d: 'M8.2 12.6h2.1l1.1-2.5 1.5 4.4 1.1-1.9h1.8' }),
+          h('path', { d: 'M4 7.5h3.2l1.6-3.2 2.4 6.4 1.8-3.2H20' }),
+          h('rect', { x: 4, y: 13, width: 16, height: 3.8, rx: 1.4 }),
+          h('path', { d: 'M6 20h12', opacity: 0.55 }),
         ),
         liveCount !== null
-          ? h('span', { className: 'mg-icon-badge is-' + level }, liveCount > 99 ? '99+' : String(liveCount))
+          ? h('span', { className: 'mm-icon-badge is-' + level }, liveCount > 99 ? '99+' : String(liveCount))
           : null,
       )
     }
 
-    function MemoryGuardPanel(props) {
+    function MemoryManagerPanel(props) {
       const t = typeof props.t === 'function' ? props.t : (k) => k
       const store = props.store
       const openSessionRaw = props.openSession
@@ -642,7 +643,7 @@ window.__ModuleLoader__.load({
       const loadCatalog = useCallback(async () => {
         setCatalogLoading(true)
         try {
-          const resp = await fetch(`/memory-guard/catalog?_=${Date.now()}`, { credentials: 'same-origin' })
+          const resp = await fetch(`/memory-manager/catalog?_=${Date.now()}`, { credentials: 'same-origin' })
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
           setCatalog(await resp.json())
         } catch (err) {
@@ -666,7 +667,7 @@ window.__ModuleLoader__.load({
       const runAction = async (payload, onSuccess) => {
         setBusy(true)
         try {
-          const res = await postJson('/memory-guard/action', payload)
+          const res = await postJson('/memory-manager/action', payload)
           if (onSuccess) onSuccess(res)
           await store.refresh()
           if (catalog) await loadCatalog()
@@ -680,7 +681,7 @@ window.__ModuleLoader__.load({
       const openAndWake = async (sessionId, workspaceId, isHibernated) => {
         try {
           if (isHibernated && workspaceId) {
-            await postJson('/memory-guard/action', { action: 'wake-workspace', workspaceId }).catch(() => {})
+            await postJson('/memory-manager/action', { action: 'wake-workspace', workspaceId }).catch(() => {})
           }
           openSessionRaw(sessionId)
         } catch (err) {
@@ -692,7 +693,7 @@ window.__ModuleLoader__.load({
         if (!draftCfg) return
         setBusy(true)
         try {
-          const res = await postJson('/memory-guard/config', draftCfg)
+          const res = await postJson('/memory-manager/config', draftCfg)
           if (res?.config) setDraftCfg({ ...res.config })
           setBanner({ tone: 'ok', text: t('notice.saved') })
           await store.refresh()
@@ -736,54 +737,54 @@ window.__ModuleLoader__.load({
       const renderOverview = () =>
         h(
           'div',
-          { className: 'mg-body' },
+          { className: 'mm-body' },
           h(
             'div',
-            { className: 'mg-section-title' },
+            { className: 'mm-section-title' },
             h('span', {}, `${t('section.live')} (${liveSessions.length})`),
-            stats.coldCacheCount > 0 ? h('span', { className: 'mg-pill' }, `Cold LRU: ${stats.coldCacheCount}`) : null,
+            stats.coldCacheCount > 0 ? h('span', { className: 'mm-pill' }, `Cold LRU: ${stats.coldCacheCount}`) : null,
           ),
           liveSessions.length === 0
-            ? h('div', { className: 'mg-empty' }, t('empty.live'))
+            ? h('div', { className: 'mm-empty' }, t('empty.live'))
             : h(
                 'div',
-                { className: 'mg-list' },
+                { className: 'mm-list' },
                 liveSessions.map((s) =>
                   h(
                     'div',
-                    { className: 'mg-card', key: s.sessionId },
+                    { className: 'mm-card', key: s.sessionId },
                     h(
                       'div',
-                      { className: 'mg-card-top' },
+                      { className: 'mm-card-top' },
                       h(
                         'div',
-                        { className: 'mg-card-main' },
-                        h('div', { className: 'mg-card-title', title: s.title }, s.title || s.sessionId),
+                        { className: 'mm-card-main' },
+                        h('div', { className: 'mm-card-title', title: s.title }, s.title || s.sessionId),
                         h(
                           'div',
-                          { className: 'mg-card-meta' },
+                          { className: 'mm-card-meta' },
                           s.agentStatus === 'running'
-                            ? h('span', { className: 'mg-pill is-info' }, h('span', { className: 'mg-dot' }), t('badge.running'))
-                            : h('span', { className: 'mg-pill is-ok' }, h('span', { className: 'mg-dot' }), t('badge.live')),
+                            ? h('span', { className: 'mm-pill is-info' }, h('span', { className: 'mm-dot' }), t('badge.running'))
+                            : h('span', { className: 'mm-pill is-ok' }, h('span', { className: 'mm-dot' }), t('badge.live')),
                           s.workspaceTitle ? h('span', {}, s.workspaceTitle) : null,
                           h('span', {}, `${s.diskMb} MB · ${s.eventCount} ev`),
                           h('span', {}, `Idle ${fmtDuration(s.idleSec, t)}`),
-                          s.nextScheduleAt ? h('span', { className: 'mg-pill is-violet' }, `⏰ ${fmtRelTime(s.nextScheduleAt, t)}`) : null,
-                          s.archived ? h('span', { className: 'mg-pill is-warn' }, t('badge.archived')) : null,
+                          s.nextScheduleAt ? h('span', { className: 'mm-pill is-violet' }, `⏰ ${fmtRelTime(s.nextScheduleAt, t)}`) : null,
+                          s.archived ? h('span', { className: 'mm-pill is-warn' }, t('badge.archived')) : null,
                           ...(s.protections || []).map((p) => {
                             const key = 'prot.' + p
                             const label = t(key)
-                            return h('span', { className: 'mg-pill', key: p }, label === key ? p : label)
+                            return h('span', { className: 'mm-pill', key: p }, label === key ? p : label)
                           }),
                         ),
                       ),
                       h(
                         'div',
-                        { className: 'mg-card-actions' },
+                        { className: 'mm-card-actions' },
                         h(
                           'button',
                           {
-                            className: 'mg-btn is-sm',
+                            className: 'mm-btn is-sm',
                             disabled: busy,
                             onClick: () =>
                               runAction({ action: 'pin-session', sessionId: s.sessionId, pinned: !s.pinned }),
@@ -793,7 +794,7 @@ window.__ModuleLoader__.load({
                         h(
                           'button',
                           {
-                            className: 'mg-btn is-sm ' + (s.protections.length === 0 ? 'is-warn' : ''),
+                            className: 'mm-btn is-sm ' + (s.protections.length === 0 ? 'is-warn' : ''),
                             disabled: busy || !s.canEvict,
                             onClick: () =>
                               runAction(
@@ -818,7 +819,7 @@ window.__ModuleLoader__.load({
                         h(
                           'button',
                           {
-                            className: 'mg-btn is-sm is-primary',
+                            className: 'mm-btn is-sm is-primary',
                             onClick: () => openAndWake(s.sessionId, s.workspaceId, false),
                           },
                           t('action.open'),
@@ -833,16 +834,16 @@ window.__ModuleLoader__.load({
       const renderCatalog = () =>
         h(
           'div',
-          { className: 'mg-body' },
-          h('div', { className: 'mg-hint' }, t('hint.workspaceOrder')),
+          { className: 'mm-body' },
+          h('div', { className: 'mm-hint' }, t('hint.workspaceOrder')),
           h(
             'div',
-            { className: 'mg-section-title' },
+            { className: 'mm-section-title' },
             h('span', {}, `${t('section.workspaces')} (${workspaces.length})`),
             h(
               'button',
               {
-                className: 'mg-btn is-sm',
+                className: 'mm-btn is-sm',
                 disabled: busy,
                 onClick: () =>
                   runAction({ action: 'reorder-workspaces' }, (res) => {
@@ -859,42 +860,42 @@ window.__ModuleLoader__.load({
           ),
           h(
             'div',
-            { className: 'mg-ws-grid' },
+            { className: 'mm-ws-grid' },
             workspaces.map((ws) =>
               h(
                 'div',
                 {
-                  className: 'mg-card' + (ws.hibernated ? ' is-hibernated' : ''),
+                  className: 'mm-card' + (ws.hibernated ? ' is-hibernated' : ''),
                   key: ws.workspaceId,
                 },
                 h(
                   'div',
-                  { className: 'mg-card-top' },
+                  { className: 'mm-card-top' },
                   h(
                     'div',
-                    { className: 'mg-card-main' },
-                    h('div', { className: 'mg-card-title', title: ws.path }, ws.title),
+                    { className: 'mm-card-main' },
+                    h('div', { className: 'mm-card-title', title: ws.path }, ws.title),
                     h(
                       'div',
-                      { className: 'mg-card-meta' },
+                      { className: 'mm-card-meta' },
                       ws.hibernated
-                        ? h('span', { className: 'mg-pill' }, t('badge.hibernatedWs'))
-                        : h('span', { className: 'mg-pill is-ok' }, t('badge.activeWs')),
+                        ? h('span', { className: 'mm-pill' }, t('badge.hibernatedWs'))
+                        : h('span', { className: 'mm-pill is-ok' }, t('badge.activeWs')),
                       h('span', {}, `${ws.sessionCount} sessions · ${ws.totalMb} MB`),
-                      ws.liveCount > 0 ? h('span', { className: 'mg-pill is-info' }, `Live ${ws.liveCount}`) : null,
-                      ws.scheduleCount > 0 ? h('span', { className: 'mg-pill is-violet' }, `⏰ ${ws.scheduleCount}`) : null,
+                      ws.liveCount > 0 ? h('span', { className: 'mm-pill is-info' }, `Live ${ws.liveCount}`) : null,
+                      ws.scheduleCount > 0 ? h('span', { className: 'mm-pill is-violet' }, `⏰ ${ws.scheduleCount}`) : null,
                       h('span', {}, fmtRelTime(ws.lastActiveAt, t)),
                     ),
                   ),
                 ),
                 h(
                   'div',
-                  { className: 'mg-card-actions' },
+                  { className: 'mm-card-actions' },
                   ws.hibernated
                     ? h(
                         'button',
                         {
-                          className: 'mg-btn is-sm is-primary',
+                          className: 'mm-btn is-sm is-primary',
                           disabled: busy,
                           onClick: () =>
                             runAction({ action: 'wake-workspace', workspaceId: ws.workspaceId }, () =>
@@ -906,7 +907,7 @@ window.__ModuleLoader__.load({
                     : h(
                         'button',
                         {
-                          className: 'mg-btn is-sm',
+                          className: 'mm-btn is-sm',
                           disabled: busy,
                           onClick: () =>
                             runAction({ action: 'hibernate-workspace', workspaceId: ws.workspaceId }, (res) =>
@@ -922,7 +923,7 @@ window.__ModuleLoader__.load({
                     ? h(
                         'button',
                         {
-                          className: 'mg-btn is-sm is-warn',
+                          className: 'mm-btn is-sm is-warn',
                           disabled: busy,
                           onClick: () =>
                             runAction({ action: 'evict-workspace', workspaceId: ws.workspaceId }, (res) =>
@@ -938,7 +939,7 @@ window.__ModuleLoader__.load({
                   h(
                     'button',
                     {
-                      className: 'mg-btn is-sm',
+                      className: 'mm-btn is-sm',
                       disabled: busy,
                       onClick: () =>
                         runAction({
@@ -955,7 +956,7 @@ window.__ModuleLoader__.load({
           ),
           h(
             'div',
-            { className: 'mg-section-title' },
+            { className: 'mm-section-title' },
             h(
               'span',
               {},
@@ -964,9 +965,9 @@ window.__ModuleLoader__.load({
           ),
           h(
             'div',
-            { className: 'mg-toolbar' },
+            { className: 'mm-toolbar' },
             h('input', {
-              className: 'mg-input',
+              className: 'mm-input',
               type: 'search',
               value: query,
               placeholder: t('search.placeholder'),
@@ -974,13 +975,13 @@ window.__ModuleLoader__.load({
             }),
             h(
               'div',
-              { className: 'mg-filter-row' },
+              { className: 'mm-filter-row' },
               ['all', 'live', 'scheduled', 'hibernated', 'large', 'archived'].map((f) =>
                 h(
                   'button',
                   {
                     key: f,
-                    className: 'mg-filter-chip' + (filter === f ? ' is-active' : ''),
+                    className: 'mm-filter-chip' + (filter === f ? ' is-active' : ''),
                     onClick: () => setFilter(f),
                   },
                   t('filter.' + f),
@@ -989,34 +990,34 @@ window.__ModuleLoader__.load({
             ),
           ),
           catalogLoading && !catalog
-            ? h('div', { className: 'mg-empty' }, t('refreshing'))
+            ? h('div', { className: 'mm-empty' }, t('refreshing'))
             : filteredSessions.length === 0
-              ? h('div', { className: 'mg-empty' }, t('empty.catalog'))
+              ? h('div', { className: 'mm-empty' }, t('empty.catalog'))
               : h(
                   'div',
-                  { className: 'mg-list' },
+                  { className: 'mm-list' },
                   filteredSessions.slice(0, 120).map((s) =>
                     h(
                       'div',
-                      { className: 'mg-card' + (s.workspaceHibernated ? ' is-hibernated' : ''), key: s.sessionId },
+                      { className: 'mm-card' + (s.workspaceHibernated ? ' is-hibernated' : ''), key: s.sessionId },
                       h(
                         'div',
-                        { className: 'mg-card-top' },
+                        { className: 'mm-card-top' },
                         h(
                           'div',
-                          { className: 'mg-card-main' },
-                          h('div', { className: 'mg-card-title', title: s.title || s.sessionId }, s.title || s.sessionId),
+                          { className: 'mm-card-main' },
+                          h('div', { className: 'mm-card-title', title: s.title || s.sessionId }, s.title || s.sessionId),
                           h(
                             'div',
-                            { className: 'mg-card-meta' },
+                            { className: 'mm-card-meta' },
                             s.isLive
-                              ? h('span', { className: 'mg-pill is-ok' }, h('span', { className: 'mg-dot' }), t('badge.live'))
-                              : h('span', { className: 'mg-pill' }, t('badge.cold')),
+                              ? h('span', { className: 'mm-pill is-ok' }, h('span', { className: 'mm-dot' }), t('badge.live'))
+                              : h('span', { className: 'mm-pill' }, t('badge.cold')),
                             s.workspaceTitle ? h('span', {}, s.workspaceTitle) : null,
-                            s.workspaceHibernated ? h('span', { className: 'mg-pill' }, t('badge.hibernatedWs')) : null,
-                            s.hasSchedule ? h('span', { className: 'mg-pill is-violet' }, t('badge.scheduled')) : null,
-                            s.hasKeepalive ? h('span', { className: 'mg-pill is-info' }, t('badge.keepalive')) : null,
-                            s.archived ? h('span', { className: 'mg-pill is-warn' }, t('badge.archived')) : null,
+                            s.workspaceHibernated ? h('span', { className: 'mm-pill' }, t('badge.hibernatedWs')) : null,
+                            s.hasSchedule ? h('span', { className: 'mm-pill is-violet' }, t('badge.scheduled')) : null,
+                            s.hasKeepalive ? h('span', { className: 'mm-pill is-info' }, t('badge.keepalive')) : null,
+                            s.archived ? h('span', { className: 'mm-pill is-warn' }, t('badge.archived')) : null,
                             h('span', {}, `${s.diskMb} MB`),
                             h('span', {}, fmtRelTime(s.updatedAt, t)),
                             h('span', { style: { opacity: 0.65 } }, '#' + String(s.sessionId).slice(-8)),
@@ -1024,12 +1025,12 @@ window.__ModuleLoader__.load({
                         ),
                         h(
                           'div',
-                          { className: 'mg-card-actions' },
+                          { className: 'mm-card-actions' },
                           s.isLive
                             ? h(
                                 'button',
                                 {
-                                  className: 'mg-btn is-sm',
+                                  className: 'mm-btn is-sm',
                                   disabled: busy || s.running,
                                   onClick: () =>
                                     runAction({ action: 'evict-session', sessionId: s.sessionId, force: false }, (res) =>
@@ -1047,7 +1048,7 @@ window.__ModuleLoader__.load({
                           h(
                             'button',
                             {
-                              className: 'mg-btn is-sm is-primary',
+                              className: 'mm-btn is-sm is-primary',
                               onClick: () => openAndWake(s.sessionId, s.workspaceId, s.workspaceHibernated),
                             },
                             s.workspaceHibernated ? t('action.wakeOpen') : t('action.open'),
@@ -1062,37 +1063,37 @@ window.__ModuleLoader__.load({
       const renderSchedules = () =>
         h(
           'div',
-          { className: 'mg-body' },
-          h('div', { className: 'mg-hint' }, t('hint.schedulePrewarm')),
+          { className: 'mm-body' },
+          h('div', { className: 'mm-hint' }, t('hint.schedulePrewarm')),
           h(
             'div',
-            { className: 'mg-section-title' },
+            { className: 'mm-section-title' },
             h('span', {}, `${t('section.schedules')} (${scheduledSessions.length})`),
-            stats.nextPrewarmAt ? h('span', { className: 'mg-pill is-violet' }, `Next prewarm: ${fmtRelTime(stats.nextPrewarmAt, t)}`) : null,
+            stats.nextPrewarmAt ? h('span', { className: 'mm-pill is-violet' }, `Next prewarm: ${fmtRelTime(stats.nextPrewarmAt, t)}`) : null,
           ),
           scheduledSessions.length === 0
-            ? h('div', { className: 'mg-empty' }, t('empty.schedules'))
+            ? h('div', { className: 'mm-empty' }, t('empty.schedules'))
             : h(
                 'div',
-                { className: 'mg-list' },
+                { className: 'mm-list' },
                 scheduledSessions.map((item) =>
                   h(
                     'div',
-                    { className: 'mg-card', key: item.sessionId },
+                    { className: 'mm-card', key: item.sessionId },
                     h(
                       'div',
-                      { className: 'mg-card-top' },
+                      { className: 'mm-card-top' },
                       h(
                         'div',
-                        { className: 'mg-card-main' },
-                        h('div', { className: 'mg-card-title', title: item.title }, item.title || item.sessionId),
+                        { className: 'mm-card-main' },
+                        h('div', { className: 'mm-card-title', title: item.title }, item.title || item.sessionId),
                         h(
                           'div',
-                          { className: 'mg-card-meta' },
+                          { className: 'mm-card-meta' },
                           item.isLive
-                            ? h('span', { className: 'mg-pill is-ok' }, h('span', { className: 'mg-dot' }), t('badge.live'))
-                            : h('span', { className: 'mg-pill' }, t('badge.cold')),
-                          item.prewarmProtected ? h('span', { className: 'mg-pill is-violet' }, t('badge.prewarmed')) : null,
+                            ? h('span', { className: 'mm-pill is-ok' }, h('span', { className: 'mm-dot' }), t('badge.live'))
+                            : h('span', { className: 'mm-pill' }, t('badge.cold')),
+                          item.prewarmProtected ? h('span', { className: 'mm-pill is-violet' }, t('badge.prewarmed')) : null,
                           item.workspaceTitle ? h('span', {}, item.workspaceTitle) : null,
                           h('span', {}, `${item.diskMb} MB`),
                           item.nextAt ? h('span', {}, `Trigger: ${fmtClock(item.nextAt)} (${fmtRelTime(item.nextAt, t)})`) : null,
@@ -1100,20 +1101,20 @@ window.__ModuleLoader__.load({
                         ),
                         h(
                           'div',
-                          { className: 'mg-card-meta' },
+                          { className: 'mm-card-meta' },
                           ...(item.tasks || []).map((tk) =>
-                            h('span', { className: 'mg-pill', key: tk.id }, `⏰ ${tk.title} (${tk.kind})`),
+                            h('span', { className: 'mm-pill', key: tk.id }, `⏰ ${tk.title} (${tk.kind})`),
                           ),
                         ),
                       ),
                       h(
                         'div',
-                        { className: 'mg-card-actions' },
+                        { className: 'mm-card-actions' },
                         !item.isLive
                           ? h(
                               'button',
                               {
-                                className: 'mg-btn is-sm is-primary',
+                                className: 'mm-btn is-sm is-primary',
                                 disabled: busy,
                                 onClick: () =>
                                   runAction({ action: 'prewarm-session', sessionId: item.sessionId }, () =>
@@ -1125,7 +1126,7 @@ window.__ModuleLoader__.load({
                           : h(
                               'button',
                               {
-                                className: 'mg-btn is-sm',
+                                className: 'mm-btn is-sm',
                                 disabled: busy || item.executionActive,
                                 onClick: () =>
                                   runAction({ action: 'evict-session', sessionId: item.sessionId, force: false }, (res) =>
@@ -1142,7 +1143,7 @@ window.__ModuleLoader__.load({
                         h(
                           'button',
                           {
-                            className: 'mg-btn is-sm',
+                            className: 'mm-btn is-sm',
                             onClick: () => openAndWake(item.sessionId, item.workspaceId, false),
                           },
                           t('action.open'),
@@ -1183,18 +1184,18 @@ window.__ModuleLoader__.load({
 
         return h(
           'div',
-          { className: 'mg-body' },
+          { className: 'mm-body' },
           h(
             'div',
-            { className: 'mg-section-title' },
+            { className: 'mm-section-title' },
             h('span', {}, t('section.config')),
             h(
               'div',
-              { className: 'mg-card-actions' },
+              { className: 'mm-card-actions' },
               h(
                 'button',
                 {
-                  className: 'mg-btn is-sm',
+                  className: 'mm-btn is-sm',
                   disabled: busy,
                   onClick: () =>
                     runAction({ action: 'reset-config' }, (res) => {
@@ -1206,18 +1207,18 @@ window.__ModuleLoader__.load({
               ),
               h(
                 'button',
-                { className: 'mg-btn is-sm is-primary', disabled: busy, onClick: savePolicy },
+                { className: 'mm-btn is-sm is-primary', disabled: busy, onClick: savePolicy },
                 t('action.save'),
               ),
             ),
           ),
           h(
             'div',
-            { className: 'mg-form' },
+            { className: 'mm-form' },
             ...boolFields.map((k) =>
               h(
                 'label',
-                { className: 'mg-field is-toggle', key: k },
+                { className: 'mm-field is-toggle', key: k },
                 h('input', { type: 'checkbox', checked: Boolean(cfg[k]), onChange: setBool(k) }),
                 h('span', {}, t('cfg.' + k)),
               ),
@@ -1225,10 +1226,10 @@ window.__ModuleLoader__.load({
             ...numFields.map(([k, min, max, step]) =>
               h(
                 'label',
-                { className: 'mg-field', key: k },
+                { className: 'mm-field', key: k },
                 h('span', {}, t('cfg.' + k)),
                 h('input', {
-                  className: 'mg-num',
+                  className: 'mm-num',
                   type: 'number',
                   min,
                   max,
@@ -1239,18 +1240,18 @@ window.__ModuleLoader__.load({
               ),
             ),
           ),
-          h('div', { className: 'mg-section-title' }, h('span', {}, `${t('section.audit')} (${auditLog.length})`)),
+          h('div', { className: 'mm-section-title' }, h('span', {}, `${t('section.audit')} (${auditLog.length})`)),
           auditLog.length === 0
-            ? h('div', { className: 'mg-empty' }, t('empty.audit'))
+            ? h('div', { className: 'mm-empty' }, t('empty.audit'))
             : h(
                 'div',
-                { className: 'mg-audit' },
+                { className: 'mm-audit' },
                 auditLog.map((entry, idx) =>
                   h(
                     'div',
-                    { className: 'mg-audit-row', key: `${entry.at}-${idx}` },
-                    h('span', { className: 'mg-audit-time' }, fmtClock(entry.at)),
-                    h('span', { className: 'mg-audit-kind' }, `[${entry.kind}]`),
+                    { className: 'mm-audit-row', key: `${entry.at}-${idx}` },
+                    h('span', { className: 'mm-audit-time' }, fmtClock(entry.at)),
+                    h('span', { className: 'mm-audit-kind' }, `[${entry.kind}]`),
                     h('span', {}, entry.message),
                   ),
                 ),
@@ -1260,28 +1261,28 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { className: 'mg-root' },
+        { className: 'mm-root' },
         h(
           'div',
-          { className: 'mg-header' },
+          { className: 'mm-header' },
           h(
             'div',
-            { className: 'mg-title-wrap' },
+            { className: 'mm-title-wrap' },
             h(
               'div',
-              { className: 'mg-title-row' },
-              h('h1', { className: 'mg-title' }, t('title')),
-              h('span', { className: 'mg-pill ' + levelPillClass }, h('span', { className: 'mg-dot' }), t('level.' + mem.level)),
+              { className: 'mm-title-row' },
+              h('h1', { className: 'mm-title' }, t('title')),
+              h('span', { className: 'mm-pill ' + levelPillClass }, h('span', { className: 'mm-dot' }), t('level.' + mem.level)),
             ),
-            h('p', { className: 'mg-subtitle' }, t('subtitle')),
+            h('p', { className: 'mm-subtitle' }, t('subtitle')),
           ),
           h(
             'div',
-            { className: 'mg-actions' },
+            { className: 'mm-actions' },
             h(
               'button',
               {
-                className: 'mg-btn is-primary',
+                className: 'mm-btn is-primary',
                 disabled: busy,
                 onClick: () =>
                   runAction({ action: 'sweep' }, (res) => {
@@ -1297,7 +1298,7 @@ window.__ModuleLoader__.load({
             h(
               'button',
               {
-                className: 'mg-btn',
+                className: 'mm-btn',
                 disabled: busy,
                 onClick: () =>
                   runAction({ action: 'clear-cold-cache' }, (res) =>
@@ -1308,67 +1309,67 @@ window.__ModuleLoader__.load({
             ),
             h(
               'button',
-              { className: 'mg-btn', disabled: snap.loading || busy, onClick: refreshAll },
+              { className: 'mm-btn', disabled: snap.loading || busy, onClick: refreshAll },
               snap.loading ? t('refreshing') : t('refresh'),
             ),
           ),
         ),
-        snap.error ? h('div', { className: 'mg-banner is-error' }, snap.error) : null,
-        banner ? h('div', { className: 'mg-banner is-' + (banner.tone || 'ok') }, banner.text) : null,
+        snap.error ? h('div', { className: 'mm-banner is-error' }, snap.error) : null,
+        banner ? h('div', { className: 'mm-banner is-' + (banner.tone || 'ok') }, banner.text) : null,
         h(
           'div',
-          { className: 'mg-stats' },
+          { className: 'mm-stats' },
           h(
             'div',
-            { className: 'mg-stat' },
-            h('span', { className: 'mg-stat-label' }, t('stat.rss')),
-            h('span', { className: 'mg-stat-val' }, `${mem.rssMb} MB`),
-            h('div', { className: 'mg-bar-wrap' }, h('div', { className: 'mg-bar-fill', style: { width: `${pct}%`, background: barColor } })),
-            h('span', { className: 'mg-stat-sub' }, `Warn ${mem.warnRssMb} / High ${mem.highRssMb} MB`),
+            { className: 'mm-stat' },
+            h('span', { className: 'mm-stat-label' }, t('stat.rss')),
+            h('span', { className: 'mm-stat-val' }, `${mem.rssMb} MB`),
+            h('div', { className: 'mm-bar-wrap' }, h('div', { className: 'mm-bar-fill', style: { width: `${pct}%`, background: barColor } })),
+            h('span', { className: 'mm-stat-sub' }, `Warn ${mem.warnRssMb} / High ${mem.highRssMb} MB`),
           ),
           h(
             'div',
-            { className: 'mg-stat' },
-            h('span', { className: 'mg-stat-label' }, t('stat.heap')),
-            h('span', { className: 'mg-stat-val' }, `${mem.heapUsedMb} / ${mem.heapTotalMb} MB`),
-            h('span', { className: 'mg-stat-sub' }, `External ${mem.externalMb} MB`),
+            { className: 'mm-stat' },
+            h('span', { className: 'mm-stat-label' }, t('stat.heap')),
+            h('span', { className: 'mm-stat-val' }, `${mem.heapUsedMb} / ${mem.heapTotalMb} MB`),
+            h('span', { className: 'mm-stat-sub' }, `External ${mem.externalMb} MB`),
           ),
           h(
             'div',
-            { className: 'mg-stat' },
-            h('span', { className: 'mg-stat-label' }, t('stat.live')),
-            h('span', { className: 'mg-stat-val' }, `${stats.liveCount ?? 0} / ${status?.config?.maxLiveSessions ?? 6}`),
-            h('span', { className: 'mg-stat-sub' }, `${t('stat.evicted')}: ${stats.evictedCount ?? 0} / ${stats.prewarmedCount ?? 0}`),
+            { className: 'mm-stat' },
+            h('span', { className: 'mm-stat-label' }, t('stat.live')),
+            h('span', { className: 'mm-stat-val' }, `${stats.liveCount ?? 0} / ${status?.config?.maxLiveSessions ?? 6}`),
+            h('span', { className: 'mm-stat-sub' }, `${t('stat.evicted')}: ${stats.evictedCount ?? 0} / ${stats.prewarmedCount ?? 0}`),
           ),
           h(
             'div',
-            { className: 'mg-stat' },
-            h('span', { className: 'mg-stat-label' }, t('stat.workspaces')),
-            h('span', { className: 'mg-stat-val' }, `${stats.activeWorkspaceCount ?? 0} / ${stats.hibernatedWorkspaceCount ?? 0}`),
-            h('span', { className: 'mg-stat-sub' }, `${t('stat.scheduled')}: ${stats.scheduledSessionCount ?? 0}`),
+            { className: 'mm-stat' },
+            h('span', { className: 'mm-stat-label' }, t('stat.workspaces')),
+            h('span', { className: 'mm-stat-val' }, `${stats.activeWorkspaceCount ?? 0} / ${stats.hibernatedWorkspaceCount ?? 0}`),
+            h('span', { className: 'mm-stat-sub' }, `${t('stat.scheduled')}: ${stats.scheduledSessionCount ?? 0}`),
           ),
         ),
         h(
           'div',
-          { className: 'mg-tabs', role: 'tablist' },
+          { className: 'mm-tabs', role: 'tablist' },
           h(
             'button',
-            { className: 'mg-tab' + (tab === 'overview' ? ' is-active' : ''), onClick: () => setTab('overview') },
+            { className: 'mm-tab' + (tab === 'overview' ? ' is-active' : ''), onClick: () => setTab('overview') },
             `${t('tab.overview')} (${liveSessions.length})`,
           ),
           h(
             'button',
-            { className: 'mg-tab' + (tab === 'catalog' ? ' is-active' : ''), onClick: () => setTab('catalog') },
+            { className: 'mm-tab' + (tab === 'catalog' ? ' is-active' : ''), onClick: () => setTab('catalog') },
             `${t('tab.catalog')} (${stats.totalWorkspaceCount ?? 0})`,
           ),
           h(
             'button',
-            { className: 'mg-tab' + (tab === 'schedules' ? ' is-active' : ''), onClick: () => setTab('schedules') },
+            { className: 'mm-tab' + (tab === 'schedules' ? ' is-active' : ''), onClick: () => setTab('schedules') },
             `${t('tab.schedules')} (${scheduledSessions.length})`,
           ),
           h(
             'button',
-            { className: 'mg-tab' + (tab === 'settings' ? ' is-active' : ''), onClick: () => setTab('settings') },
+            { className: 'mm-tab' + (tab === 'settings' ? ' is-active' : ''), onClick: () => setTab('settings') },
             t('tab.settings'),
           ),
         ),
@@ -1383,12 +1384,12 @@ window.__ModuleLoader__.load({
     }
 
     function apply(ctx) {
-      ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'memory-guard: dictionaries')
-      ctx.effect(installStyles, 'memory-guard: styles')
+      ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'memory-manager: dictionaries')
+      ctx.effect(installStyles, 'memory-manager: styles')
       const t = ctx.locale.bind(NS)
       const store = createStatusStore(ctx.uiWorkspace)
       store.start()
-      ctx.effect(() => () => store.stop(), 'memory-guard: status poller')
+      ctx.effect(() => () => store.stop(), 'memory-manager: status poller')
 
       // Always-on heartbeat directly from ctx.sessions.list so Host knows active views even if icon slot has no hooks
       let slotActiveIds = []
@@ -1407,7 +1408,7 @@ window.__ModuleLoader__.load({
         if (!force && sig === lastSentSig && now - lastSentAt < 10_000) return
         lastSentSig = sig
         lastSentAt = now
-        void postJson('/memory-guard/heartbeat', {
+        void postJson('/memory-manager/heartbeat', {
           activeSessionId: activeArr[0] || '',
           activeSessionIds: activeArr,
           pendingSessionIds: pendingArr,
@@ -1433,7 +1434,7 @@ window.__ModuleLoader__.load({
             try { unsub() } catch {}
           }
         }
-      }, 'memory-guard: heartbeat')
+      }, 'memory-manager: heartbeat')
 
       const openSession = (sessionId) => {
         ctx.uiWorkspace.openSession(sessionId)
@@ -1450,7 +1451,7 @@ window.__ModuleLoader__.load({
             locale: NS,
             inject: () => ({ store, onSlotHeartbeat }),
           },
-          MemoryGuardIcon,
+          MemoryManagerIcon,
         ),
       )
 
@@ -1462,7 +1463,7 @@ window.__ModuleLoader__.load({
             locale: NS,
             inject: () => ({ store, openSession }),
           },
-          MemoryGuardPanel,
+          MemoryManagerPanel,
         ),
       )
     }

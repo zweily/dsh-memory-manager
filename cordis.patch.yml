@@ -1,10 +1,4 @@
-- id: session-query-sqlite
-  config:
-    path: ':memory:'
-    openAt: never
-    preparedSessionCacheSize: 2
-
 - insert:
-    - id: memory-guard
-      name: '@local/dsh-memory-guard'
+    - id: memory-manager
+      name: 'dsh-memory-manager'
       config: {}
