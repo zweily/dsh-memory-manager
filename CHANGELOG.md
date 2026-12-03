@@ -2,6 +2,13 @@
 
 All notable changes to `dsh-memory-manager` are documented in this file.
 
+## 0.2.2 (2026-12-03)
+
+- **Defense-in-depth HTTP & state hardening**: Reject `Origin: null` with `403`, enforce a `64 KB` request body size limit (`413`) across streaming and buffered bodies, validate and cap session/workspace ID lists (`256` max), verify workspace existence when pinning, and write `config.json` / `state.json` atomically via temp-file + `renameSync` with `0o700` directory and `0o600` file permissions.
+- **Tracked-agent & timer hygiene**: Only touch live sessions on UI follow / heartbeat, prune stale non-live entries from `trackedAgents` during sweeps, and track `.unref()`ed `workspace/session-archived` eviction timers so `controller.stop()` clears them cleanly.
+- **Policy UI bounds & numeric input fix**: Sync `client.js` input bounds (`warmWindowDays` `0.25–365`, `maxLiveSessions` `1–100`, `warnIdleEvictMinutes` `0.5–240`) and initial memory fallback thresholds (`1200 / 1800 MB`) with the backend, ignore empty/null numeric values in `clampNum`, and stop cleared number inputs from snapping to `0` while typing.
+- **npm publishing readiness**: Added `prepublishOnly` and `publishConfig` to `package.json`, switched `README.md` preview images to raw GitHub URLs so they render on npmjs.com, and documented reverse-proxy `Host` header preservation.
+
 ## 0.2.1 (2026-11-29)
 
 - **Authenticated `/api` routes for Desktop and Web service**: Replaced the unauthenticated `webServer.register('/memory-manager')` prefix route with five exact routes under `/api/memory-manager/*` (`status`, `catalog`, `heartbeat`, `config`, `action`) registered via DSH `ctx.connection.fetch.register()`, inheriting DSH signed session-cookie authentication, `trustedHosts` / `Origin` / `Sec-Fetch-Site` checks, and `owner` principal validation.

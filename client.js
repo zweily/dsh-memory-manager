@@ -9,6 +9,20 @@ window.__ModuleLoader__.load({
     const NS = 'memoryManager'
     const PANEL_ID = 'memory-manager'
     const API_BASE = 'api/memory-manager'
+    const POLICY_NUM_FIELDS = [
+      ['warmWindowDays', 0.25, 365, 0.25],
+      ['maxLiveSessions', 1, 100, 1],
+      ['idleEvictMinutes', 1, 1440, 1],
+      ['warnIdleEvictMinutes', 0.5, 240, 0.5],
+      ['highIdleEvictMinutes', 1, 120, 1],
+      ['minLiveSeconds', 10, 3600, 10],
+      ['warnRssMb', 256, 32768, 50],
+      ['highRssMb', 384, 65536, 50],
+      ['checkIntervalSec', 10, 600, 5],
+      ['prewarmLeadSec', 15, 600, 15],
+      ['scheduleMinGapSec', 30, 3600, 30],
+    ]
+    const POLICY_NUM_KEY_SET = new Set(POLICY_NUM_FIELDS.map(([k]) => k))
 
     function apiFetch(subPath, init = {}) {
       const carrier = typeof globalThis !== 'undefined' ? globalThis.__DSH_TRANSPORT__?.fetch : undefined
@@ -711,7 +725,19 @@ window.__ModuleLoader__.load({
         if (!draftCfg) return
         setBusy(true)
         try {
-          const res = await postJson('config', draftCfg)
+          const payload = { ...draftCfg }
+          for (const key of POLICY_NUM_KEY_SET) {
+            const raw = payload[key]
+            const parsed = raw === '' || raw === null || raw === undefined ? NaN : Number(raw)
+            if (Number.isFinite(parsed)) {
+              payload[key] = parsed
+            } else {
+              const prev = Number(status?.config?.[key])
+              if (Number.isFinite(prev)) payload[key] = prev
+              else delete payload[key]
+            }
+          }
+          const res = await postJson('config', payload)
           if (res?.config) setDraftCfg({ ...res.config })
           setBanner({ tone: 'ok', text: t('notice.saved') })
           await store.refresh()
@@ -722,7 +748,7 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const mem = status?.memory || { rssMb: 0, heapUsedMb: 0, heapTotalMb: 0, externalMb: 0, level: 'normal', warnRssMb: 900, highRssMb: 1300 }
+      const mem = status?.memory || { rssMb: 0, heapUsedMb: 0, heapTotalMb: 0, externalMb: 0, level: 'normal', warnRssMb: 1200, highRssMb: 1800 }
       const stats = status?.stats || {}
       const liveSessions = status?.liveSessions || []
       const scheduledSessions = status?.scheduledSessions || []
@@ -1176,7 +1202,7 @@ window.__ModuleLoader__.load({
       const renderSettings = () => {
         const cfg = draftCfg || status?.config || {}
         const setBool = (k) => (ev) => setDraftCfg((p) => ({ ...(p || cfg), [k]: ev.target.checked }))
-        const setNum = (k) => (ev) => setDraftCfg((p) => ({ ...(p || cfg), [k]: Number(ev.target.value) }))
+        const setNum = (k) => (ev) => setDraftCfg((p) => ({ ...(p || cfg), [k]: ev.target.value }))
         const boolFields = [
           'enabled',
           'scheduleIdleEvict',
@@ -1185,19 +1211,6 @@ window.__ModuleLoader__.load({
           'autoCollapseHibernated',
           'autoEvictOnArchive',
           'autoClearColdCacheOnWarn',
-        ]
-        const numFields = [
-          ['warmWindowDays', 0.5, 365, 0.5],
-          ['maxLiveSessions', 1, 50, 1],
-          ['idleEvictMinutes', 1, 1440, 1],
-          ['warnIdleEvictMinutes', 1, 240, 1],
-          ['highIdleEvictMinutes', 1, 120, 1],
-          ['minLiveSeconds', 10, 3600, 10],
-          ['warnRssMb', 256, 32768, 50],
-          ['highRssMb', 384, 65536, 50],
-          ['checkIntervalSec', 10, 600, 5],
-          ['prewarmLeadSec', 15, 600, 15],
-          ['scheduleMinGapSec', 30, 3600, 30],
         ]
 
         return h(
@@ -1241,7 +1254,7 @@ window.__ModuleLoader__.load({
                 h('span', {}, t('cfg.' + k)),
               ),
             ),
-            ...numFields.map(([k, min, max, step]) =>
+            ...POLICY_NUM_FIELDS.map(([k, min, max, step]) =>
               h(
                 'label',
                 { className: 'mm-field', key: k },

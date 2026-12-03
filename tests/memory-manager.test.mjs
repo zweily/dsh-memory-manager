@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -212,6 +212,21 @@ describe('dsh-memory-manager', () => {
     assert.equal(clamped.checkIntervalSec, 10)
     assert.equal(clamped.prewarmLeadSec, 15)
     assert.equal(clamped.scheduleMinGapSec, 3600)
+
+    const ignoredInvalid = normalizeConfig({
+      warmWindowDays: '',
+      maxLiveSessions: null,
+      idleEvictMinutes: undefined,
+      warnIdleEvictMinutes: false,
+      highIdleEvictMinutes: true,
+      minLiveSeconds: 0,
+    })
+    assert.equal(ignoredInvalid.warmWindowDays, DEFAULT_CONFIG.warmWindowDays)
+    assert.equal(ignoredInvalid.maxLiveSessions, DEFAULT_CONFIG.maxLiveSessions)
+    assert.equal(ignoredInvalid.idleEvictMinutes, DEFAULT_CONFIG.idleEvictMinutes)
+    assert.equal(ignoredInvalid.warnIdleEvictMinutes, DEFAULT_CONFIG.warnIdleEvictMinutes)
+    assert.equal(ignoredInvalid.highIdleEvictMinutes, DEFAULT_CONFIG.highIdleEvictMinutes)
+    assert.equal(ignoredInvalid.minLiveSeconds, 10)
   })
 
   it('falls back read-only to legacy memory-guard data dir and writes updates to memory-manager', async () => {
@@ -901,13 +916,193 @@ describe('dsh-memory-manager', () => {
     }
   })
 
+  it('rejects Origin: null, enforces 64 KB body limit, validates IDs/caps, prunes trackedAgents, writes atomically, and tracks archive timers', async () => {
+    const sLive = makeAgentSession('s-live')
+    const { sessionsSvc, agentsSvc } = makeSessionServices([sLive])
+    const workspaces = new Map([['ws-real', { id: 'ws-real', title: 'Real WS', sessionIds: ['s-live'] }]])
+    const workspaceRegistry = {
+      list: () => [...workspaces.values()],
+      get: (id) => workspaces.get(id),
+      archivedSessionIds: [],
+    }
+    const { ctx, cleanup } = createMockHarness({
+      sessions: sessionsSvc,
+      agents: agentsSvc,
+      workspaceRegistry,
+    })
+    const controller = new MemoryManagerController(ctx)
+    controller.start()
+    try {
+      // Origin: null rejected with 403 (with and without Host); Electron custom origin allowed
+      const nullOriginWithHost = await controller.handleHttp(
+        new Request('http://localhost:3000/api/memory-manager/status', {
+          headers: { origin: 'null', host: 'localhost:3000' },
+        }),
+      )
+      assert.equal(nullOriginWithHost.status, 403)
+
+      const nullOriginNoHost = await controller.handleHttp(
+        new Request('http://localhost:3000/api/memory-manager/status', {
+          headers: { origin: 'NULL' },
+        }),
+      )
+      assert.equal(nullOriginNoHost.status, 403)
+
+      const electronOriginRes = await controller.handleHttp(
+        new Request('http://localhost:3000/api/memory-manager/status', {
+          headers: { origin: 'dsh-app://app' },
+        }),
+      )
+      assert.equal(electronOriginRes.status, 200)
+
+      // 64 KB body limit across /config, /heartbeat, /action (streamed and buffered fallback)
+      const hugePayload = JSON.stringify({ pad: 'a'.repeat(70 * 1024) })
+      for (const path of [API_ROUTES.config, API_ROUTES.heartbeat, API_ROUTES.action]) {
+        const res = await controller.handleHttp(
+          new Request(`http://localhost${path}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: hugePayload,
+          }),
+        )
+        assert.equal(res.status, 413)
+      }
+      const headerTooBigRes = await controller.handleHttp({
+        method: 'POST',
+        url: `http://localhost${API_ROUTES.config}`,
+        headers: new Headers({ 'content-length': String(70 * 1024) }),
+        text: async () => '{}',
+      })
+      assert.equal(headerTooBigRes.status, 413)
+
+      const fallbackTooBigRes = await controller.handleHttp({
+        method: 'POST',
+        url: `http://localhost${API_ROUTES.action}`,
+        headers: new Headers(),
+        body: null,
+        text: async () => hugePayload,
+      })
+      assert.equal(fallbackTooBigRes.status, 413)
+
+      // /heartbeat only touches live sessions and caps active/pending IDs at 256
+      const manyIds = Array.from({ length: 270 }, (_, i) => `cold-${i}`)
+      const hbRes = await controller.handleHttp(
+        new Request(`http://localhost${API_ROUTES.heartbeat}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            clientId: 'cap-tab',
+            activeSessionId: 's-live',
+            activeSessionIds: ['s-cold', ...manyIds],
+            pendingSessionIds: manyIds,
+          }),
+        }),
+      )
+      assert.equal(hbRes.status, 200)
+      assert.equal(controller.trackedAgents.has('s-live'), true)
+      assert.equal(controller.trackedAgents.has('s-cold'), false)
+      const hbEntry = controller.clientHeartbeats.get('cap-tab')
+      assert.equal(hbEntry.activeSessionIds.size, 256)
+      assert.equal(hbEntry.pendingSessionIds.size, 256)
+
+      // runSweep prunes stale non-live entries from trackedAgents while keeping live & evicting
+      controller.touchSession('s-stale')
+      controller.touchSession('s-evicting')
+      controller.evicting.add('s-evicting')
+      assert.equal(controller.trackedAgents.has('s-stale'), true)
+      await controller.runSweep('test-prune')
+      assert.equal(controller.trackedAgents.has('s-stale'), false)
+      assert.equal(controller.trackedAgents.has('s-live'), true)
+      assert.equal(controller.trackedAgents.has('s-evicting'), true)
+      controller.evicting.delete('s-evicting')
+
+      // Action ID validation & pin caps
+      const sendAction = (body) =>
+        controller.handleHttp(
+          new Request(`http://localhost${API_ROUTES.action}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          }),
+        )
+
+      for (const badBody of [
+        { action: 'evict-session', sessionId: '' },
+        { action: 'evict-session', sessionId: 'x'.repeat(257) },
+        { action: 'evict-session', sessionId: 'bad\nid' },
+        { action: 'prewarm-session', sessionId: '   ' },
+        { action: 'pin-session', sessionId: '', pinned: true },
+        { action: 'evict-workspace', workspaceId: '' },
+        { action: 'wake-workspace', workspaceId: 'w'.repeat(257) },
+        { action: 'hibernate-workspace', workspaceId: '' },
+        { action: 'pin-workspace', workspaceId: '', pinned: true },
+      ]) {
+        const res = await sendAction(badBody)
+        assert.equal(res.status, 400)
+      }
+
+      const missingWsPinRes = await sendAction({ action: 'pin-workspace', workspaceId: 'ws-missing', pinned: true })
+      assert.equal(missingWsPinRes.status, 404)
+
+      controller.state.pinnedWorkspaces.push('ws-removed')
+      const unpinMissingWsRes = await sendAction({ action: 'pin-workspace', workspaceId: 'ws-removed', pinned: false })
+      assert.equal(unpinMissingWsRes.status, 200)
+      assert.equal(controller.state.pinnedWorkspaces.includes('ws-removed'), false)
+
+      for (let i = 0; i < 256; i += 1) {
+        controller.state.pinnedSessions.push(`pin-${i}`)
+        const wid = `ws-cap-${i}`
+        workspaces.set(wid, { id: wid, title: wid, sessionIds: [] })
+        controller.state.pinnedWorkspaces.push(wid)
+      }
+      const capSessionRes = await sendAction({ action: 'pin-session', sessionId: 'pin-overflow', pinned: true })
+      assert.equal(capSessionRes.status, 400)
+
+      workspaces.set('ws-overflow', { id: 'ws-overflow', title: 'Overflow', sessionIds: [] })
+      const capWsRes = await sendAction({ action: 'pin-workspace', workspaceId: 'ws-overflow', pinned: true })
+      assert.equal(capWsRes.status, 400)
+
+      // Atomic config & state saves leave no .tmp leftovers
+      const cfgSaveRes = await controller.handleHttp(
+        new Request(`http://localhost${API_ROUTES.config}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ idleEvictMinutes: 42 }),
+        }),
+      )
+      assert.equal(cfgSaveRes.status, 200)
+      const mmDir = join(tempHome, 'memory-manager')
+      const entries = readdirSync(mmDir)
+      assert.equal(entries.some((f) => f.endsWith('.tmp')), false)
+      assert.equal(entries.includes('config.json'), true)
+      assert.equal(entries.includes('state.json'), true)
+      if (process.platform !== 'win32') {
+        assert.equal(statSync(mmDir).mode & 0o777, 0o700)
+        assert.equal(statSync(join(mmDir, 'config.json')).mode & 0o777, 0o600)
+        assert.equal(statSync(join(mmDir, 'state.json')).mode & 0o777, 0o600)
+      }
+
+      // Archive timer is tracked and cleared on stop()
+      ctx.emit('workspace/session-archived', { sessionId: 's-live' })
+      assert.equal(controller.archiveTimers.size, 1)
+      controller.stop()
+      assert.equal(controller.archiveTimers.size, 0)
+    } finally {
+      controller.stop()
+      cleanup()
+    }
+  })
+
   it('satisfies package, coexistence, transport, and artwork hygiene requirements', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT_DIR, 'package.json'), 'utf8'))
     assert.equal(pkg.name, 'dsh-memory-manager')
-    assert.equal(pkg.version, '0.2.1')
+    assert.equal(pkg.version, '0.2.2')
     assert.notEqual(pkg.private, true)
     assert.equal(pkg.license, 'MIT')
     assert.equal(pkg.icon, 'icon.svg')
+    assert.equal(pkg.scripts?.prepublishOnly, 'npm run check && npm test')
+    assert.equal(pkg.publishConfig?.access, 'public')
+    assert.equal(pkg.publishConfig?.registry, 'https://registry.npmjs.org/')
     assert.equal(pkg.repository?.type, 'git')
     assert.equal(pkg.repository?.url, 'git+https://github.com/zweily/dsh-memory-manager.git')
     assert.equal(pkg.homepage, 'https://github.com/zweily/dsh-memory-manager#readme')
@@ -937,6 +1132,12 @@ describe('dsh-memory-manager', () => {
     assert.match(clientJs, /method:\s*['"]POST['"]/)
     assert.match(clientJs, /\bclientId\b/)
     assert.match(clientJs, /\bpagehide\b/)
+    assert.match(clientJs, /\['warmWindowDays',\s*0\.25,\s*365,\s*0\.25\]/)
+    assert.match(clientJs, /\['maxLiveSessions',\s*1,\s*100,\s*1\]/)
+    assert.match(clientJs, /\['warnIdleEvictMinutes',\s*0\.5,\s*240,\s*0\.5\]/)
+    assert.match(clientJs, /warnRssMb:\s*1200,\s*highRssMb:\s*1800/)
+    assert.doesNotMatch(clientJs, /warnRssMb:\s*900/)
+    assert.doesNotMatch(clientJs, /Number\(ev\.target\.value\)/)
 
     const iconSvg = readFileSync(join(ROOT_DIR, 'icon.svg'), 'utf8')
     assert.match(iconSvg, /width="36"/)
@@ -951,7 +1152,7 @@ describe('dsh-memory-manager', () => {
       assert.ok(r.w < 28 && r.h < 28, `unexpected full-bleed background rect: ${r.w}x${r.h}`)
     }
 
-    // Verify README local preview images exist, stay compact, and are included in package.json#files while promo stays excluded
+    // Verify README raw GitHub preview images exist locally, stay compact, and are included in package.json#files while promo stays excluded
     const filesList = Array.isArray(pkg.files) ? pkg.files : []
     assert.ok(filesList.includes('docs/*.png'), 'package.json#files must include docs/*.png')
     assert.equal(filesList.some((entry) => /^promo(\/|$)/i.test(entry)), false, 'promo directory must not be published in npm tarball')
@@ -962,16 +1163,19 @@ describe('dsh-memory-manager', () => {
     assert.match(readme, /--profile web/)
     assert.match(readme, /--profile desktop/)
     assert.match(readme, /\/api\/memory-manager/)
-    const localImages = [...readme.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)]
+    const readmeImages = [...readme.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)]
       .map((m) => m[1].trim())
-      .filter((dest) => !/^https?:\/\//i.test(dest))
-    assert.ok(localImages.length >= 3, 'README.md should embed sanitized preview images')
-    for (const relPath of localImages) {
+      .filter((dest) => !/^https:\/\/img\.shields\.io\//i.test(dest))
+    assert.ok(readmeImages.length >= 3, 'README.md should embed sanitized preview images')
+    const rawPrefix = /^https:\/\/raw\.githubusercontent\.com\/zweily\/dsh-memory-manager\/main\/(docs\/[^/]+\.png)$/
+    for (const imgUrl of readmeImages) {
+      const match = imgUrl.match(rawPrefix)
+      assert.ok(match, `README image must use raw GitHub docs/*.png URL: ${imgUrl}`)
+      const relPath = match[1]
       const fullPath = join(ROOT_DIR, ...relPath.split('/'))
       assert.equal(existsSync(fullPath), true, `missing README image: ${relPath}`)
       const sizeBytes = statSync(fullPath).size
       assert.ok(sizeBytes > 0 && sizeBytes < 512 * 1024, `README image ${relPath} size (${sizeBytes}) must be < 512 KB`)
-      assert.ok(relPath.startsWith('docs/') && relPath.endsWith('.png'), `README image ${relPath} should match docs/*.png`)
     }
   })
 })

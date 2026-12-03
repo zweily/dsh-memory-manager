@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -13,6 +13,10 @@ const HEARTBEAT_TTL_MS = 60_000
 const MAX_HEARTBEAT_CLIENTS = 64
 const BOOT_INIT_DELAY_MS = 8_000
 const REORDER_MIN_INTERVAL_MS = 120_000
+const MAX_REQUEST_BODY_BYTES = 64 * 1024
+const MAX_ID_LENGTH = 256
+const MAX_HEARTBEAT_SESSION_IDS = 256
+const MAX_PINNED_IDS = 256
 
 export const API_ROUTES = Object.freeze({
   status: '/api/memory-manager/status',
@@ -78,7 +82,28 @@ function statePath() {
   return join(dataDir(), 'state.json')
 }
 
+function sanitizeId(value) {
+  if (typeof value !== 'string') return ''
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > MAX_ID_LENGTH) return ''
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return ''
+  return trimmed
+}
+
+function sanitizeIdList(list, maxItems = MAX_PINNED_IDS) {
+  const out = new Set()
+  if (!Array.isArray(list)) return out
+  for (const item of list) {
+    const clean = sanitizeId(item)
+    if (!clean) continue
+    out.add(clean)
+    if (out.size >= maxItems) break
+  }
+  return out
+}
+
 function clampNum(v, min, max, fallback) {
+  if (v === '' || v === null || v === undefined || typeof v === 'boolean') return fallback
   const n = Number(v)
   if (!Number.isFinite(n)) return fallback
   return Math.max(min, Math.min(max, n))
@@ -122,9 +147,22 @@ function loadConfig() {
   }
 }
 
+function writeJsonFileAtomic(filePath, data) {
+  mkdirSync(dataDir(), { recursive: true, mode: 0o700 })
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
+  try {
+    writeFileSync(tmpPath, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 })
+    renameSync(tmpPath, filePath)
+  } catch (err) {
+    try {
+      unlinkSync(tmpPath)
+    } catch {}
+    throw err
+  }
+}
+
 function saveConfig(cfg) {
-  mkdirSync(dataDir(), { recursive: true })
-  writeFileSync(configPath(), JSON.stringify(cfg, null, 2), 'utf8')
+  writeJsonFileAtomic(configPath(), cfg)
 }
 
 function loadPersistedState() {
@@ -141,9 +179,9 @@ function loadPersistedState() {
     if (!target) return empty()
     const raw = JSON.parse(readFileSync(target, 'utf8'))
     return {
-      pinnedSessions: Array.isArray(raw.pinnedSessions) ? [...new Set(raw.pinnedSessions.filter((s) => typeof s === 'string'))] : [],
-      pinnedWorkspaces: Array.isArray(raw.pinnedWorkspaces) ? [...new Set(raw.pinnedWorkspaces.filter((s) => typeof s === 'string'))] : [],
-      manualHibernatedWorkspaces: Array.isArray(raw.manualHibernatedWorkspaces) ? [...new Set(raw.manualHibernatedWorkspaces.filter((s) => typeof s === 'string'))] : [],
+      pinnedSessions: [...sanitizeIdList(raw.pinnedSessions, MAX_PINNED_IDS)],
+      pinnedWorkspaces: [...sanitizeIdList(raw.pinnedWorkspaces, MAX_PINNED_IDS)],
+      manualHibernatedWorkspaces: [...sanitizeIdList(raw.manualHibernatedWorkspaces, MAX_PINNED_IDS)],
       manualAwakeWorkspaces: raw.manualAwakeWorkspaces && typeof raw.manualAwakeWorkspaces === 'object' ? { ...raw.manualAwakeWorkspaces } : {},
     }
   } catch {
@@ -153,8 +191,7 @@ function loadPersistedState() {
 
 function savePersistedState(state) {
   try {
-    mkdirSync(dataDir(), { recursive: true })
-    writeFileSync(statePath(), JSON.stringify(state, null, 2), 'utf8')
+    writeJsonFileAtomic(statePath(), state)
   } catch {}
 }
 
@@ -342,9 +379,19 @@ export class MemoryManagerController {
     this.prewarmTimer = null
     this.nextPrewarmAt = null
     this.bootTimer = null
+    this.archiveTimers = new Set()
     this.disposed = false
     this.sweepRunning = false
     this.reorderRunning = false
+  }
+
+  isSessionLive(sessionId) {
+    if (!sessionId) return false
+    const sessionsSvc = this.svcOf('sessions')
+    if (sessionsSvc && typeof sessionsSvc.get === 'function') {
+      return Boolean(sessionsSvc.get(sessionId))
+    }
+    return this.trackedAgents.has(sessionId)
   }
 
   svcOf(name) {
@@ -487,6 +534,10 @@ export class MemoryManagerController {
       clearTimeout(this.prewarmTimer)
       this.prewarmTimer = null
     }
+    for (const timer of this.archiveTimers) {
+      clearTimeout(timer)
+    }
+    this.archiveTimers.clear()
   }
 
   async bootInitialize() {
@@ -611,7 +662,9 @@ export class MemoryManagerController {
     const incFollower = (sid) => {
       if (!sid) return
       controller.activeFollowers.set(sid, (controller.activeFollowers.get(sid) || 0) + 1)
-      controller.touchSession(sid)
+      if (controller.isSessionLive(sid)) {
+        controller.touchSession(sid)
+      }
     }
 
     const decFollower = (sid) => {
@@ -770,10 +823,13 @@ export class MemoryManagerController {
 
     listen('workspace/session-archived', ({ sessionId }) => {
       if (!sessionId || !this.config.enabled || !this.config.autoEvictOnArchive) return
-      setTimeout(() => {
+      const timer = setTimeout(() => {
+        this.archiveTimers.delete(timer)
         if (this.disposed) return
         void this.evictSession(sessionId, 'archived', { ignoreIdleAge: true })
       }, 1500)
+      if (typeof timer.unref === 'function') timer.unref()
+      this.archiveTimers.add(timer)
     })
   }
 
@@ -1423,9 +1479,20 @@ export class MemoryManagerController {
       const evicted = []
       let coldCleared = 0
 
+      const sessionsSvc = this.svcOf('sessions')
+      const hasLiveList = Boolean(sessionsSvc && typeof sessionsSvc.list === 'function')
+      const liveSessions = hasLiveList ? sessionsSvc.list() : []
+      if (hasLiveList) {
+        const liveIdSet = new Set(liveSessions.map((s) => s?.id).filter(Boolean))
+        const agentsSvc = this.svcOf('agents')
+        for (const sid of [...this.trackedAgents.keys()]) {
+          if (liveIdSet.has(sid) || this.evicting.has(sid) || this.prewarmInFlight.has(sid)) continue
+          if (agentsSvc && typeof agentsSvc.get === 'function' && agentsSvc.get(sid)) continue
+          this.trackedAgents.delete(sid)
+        }
+      }
+
       if (this.config.enabled) {
-        const sessionsSvc = this.svcOf('sessions')
-        const liveSessions = sessionsSvc && typeof sessionsSvc.list === 'function' ? sessionsSvc.list() : []
         const archivedSet = new Set(this.svcOf('workspaceRegistry')?.archivedSessionIds || [])
         const hb = this.getAggregatedHeartbeat(now)
 
@@ -2035,6 +2102,9 @@ export class MemoryManagerController {
 
     const origin = request.headers?.get?.('origin')
     const host = request.headers?.get?.('host')
+    if (origin && origin.trim().toLowerCase() === 'null') {
+      return json({ ok: false, error: 'Null origin request rejected' }, 403)
+    }
     if (origin && host && /^https?:\/\//i.test(origin)) {
       try {
         const originUrl = new URL(origin)
@@ -2047,16 +2117,56 @@ export class MemoryManagerController {
       }
     }
 
-    const readJsonBody = async () => {
-      const raw = await request.text()
-      if (!raw || !raw.trim()) return {}
-      const parsed = JSON.parse(raw)
-      return parsed && typeof parsed === 'object' ? parsed : {}
-    }
+    const parseBodyOrError = async () => {
+      const contentLengthHeader = request.headers?.get?.('content-length')
+      if (contentLengthHeader !== null && contentLengthHeader !== undefined && contentLengthHeader !== '') {
+        const declaredLength = Number(contentLengthHeader)
+        if (Number.isFinite(declaredLength) && declaredLength > MAX_REQUEST_BODY_BYTES) {
+          return { ok: false, response: json({ ok: false, error: 'Request body too large' }, 413) }
+        }
+      }
 
-    const parseBodyOr400 = async () => {
+      let raw = ''
       try {
-        return { ok: true, body: await readJsonBody() }
+        if (request.body && typeof request.body.getReader === 'function') {
+          const reader = request.body.getReader()
+          const decoder = new TextDecoder()
+          const parts = []
+          let totalBytes = 0
+          try {
+            while (true) {
+              const { done, value } = await reader.read()
+              if (done) break
+              if (value) {
+                totalBytes += value.byteLength
+                if (totalBytes > MAX_REQUEST_BODY_BYTES) {
+                  await reader.cancel().catch(() => {})
+                  return { ok: false, response: json({ ok: false, error: 'Request body too large' }, 413) }
+                }
+                parts.push(decoder.decode(value, { stream: true }))
+              }
+            }
+            parts.push(decoder.decode())
+            raw = parts.join('')
+          } finally {
+            try {
+              reader.releaseLock?.()
+            } catch {}
+          }
+        } else {
+          raw = await request.text()
+          if (Buffer.byteLength(raw, 'utf8') > MAX_REQUEST_BODY_BYTES) {
+            return { ok: false, response: json({ ok: false, error: 'Request body too large' }, 413) }
+          }
+        }
+      } catch {
+        return { ok: false, response: json({ ok: false, error: 'Invalid JSON body' }, 400) }
+      }
+
+      if (!raw || !raw.trim()) return { ok: true, body: {} }
+      try {
+        const parsed = JSON.parse(raw)
+        return { ok: true, body: parsed && typeof parsed === 'object' ? parsed : {} }
       } catch {
         return { ok: false, response: json({ ok: false, error: 'Invalid JSON body' }, 400) }
       }
@@ -2079,7 +2189,7 @@ export class MemoryManagerController {
         if (request.method !== 'POST') {
           return json({ ok: false, error: 'Method not allowed' }, 405, { allow: 'POST' })
         }
-        const parsed = await parseBodyOr400()
+        const parsed = await parseBodyOrError()
         if (!parsed.ok) return parsed.response
         const body = parsed.body
         const now = Date.now()
@@ -2094,14 +2204,15 @@ export class MemoryManagerController {
           return json({ ok: true, clientId, clientCount: this.clientHeartbeats.size })
         }
 
-        const activeId = typeof body?.activeSessionId === 'string' ? body.activeSessionId : ''
-        const activeIds = new Set(
-          Array.isArray(body?.activeSessionIds) ? body.activeSessionIds.filter((s) => typeof s === 'string' && s) : [],
-        )
+        const activeId = sanitizeId(body?.activeSessionId)
+        const rawActiveIds = sanitizeIdList(body?.activeSessionIds, MAX_HEARTBEAT_SESSION_IDS)
+        const activeIds = new Set()
         if (activeId) activeIds.add(activeId)
-        const pendingIds = new Set(
-          Array.isArray(body?.pendingSessionIds) ? body.pendingSessionIds.filter((s) => typeof s === 'string' && s) : [],
-        )
+        for (const sid of rawActiveIds) {
+          if (activeIds.size >= MAX_HEARTBEAT_SESSION_IDS) break
+          activeIds.add(sid)
+        }
+        const pendingIds = sanitizeIdList(body?.pendingSessionIds, MAX_HEARTBEAT_SESSION_IDS)
         this.clientHeartbeats.set(clientId, {
           clientId,
           activeSessionId: activeId || [...activeIds][0] || '',
@@ -2111,7 +2222,9 @@ export class MemoryManagerController {
         })
         this.pruneHeartbeats(now)
         for (const sid of activeIds) {
-          this.touchSession(sid)
+          if (this.isSessionLive(sid)) {
+            this.touchSession(sid)
+          }
         }
         return json({ ok: true, clientId, clientCount: this.clientHeartbeats.size })
       }
@@ -2119,7 +2232,7 @@ export class MemoryManagerController {
         if (request.method !== 'POST') {
           return json({ ok: false, error: 'Method not allowed' }, 405, { allow: 'POST' })
         }
-        const parsed = await parseBodyOr400()
+        const parsed = await parseBodyOrError()
         if (!parsed.ok) return parsed.response
         const body = parsed.body
         this.config = normalizeConfig({ ...this.config, ...(body || {}) })
@@ -2136,7 +2249,7 @@ export class MemoryManagerController {
         if (request.method !== 'POST') {
           return json({ ok: false, error: 'Method not allowed' }, 405, { allow: 'POST' })
         }
-        const parsed = await parseBodyOr400()
+        const parsed = await parseBodyOrError()
         if (!parsed.ok) return parsed.response
         const body = parsed.body
         const action = String(body?.action || '')
@@ -2145,49 +2258,73 @@ export class MemoryManagerController {
           return json({ ok: true, result })
         }
         if (action === 'evict-session') {
-          const result = await this.evictSession(String(body?.sessionId || ''), 'manual', {
+          const sid = sanitizeId(body?.sessionId)
+          if (!sid) return json({ ok: false, error: 'Invalid sessionId' }, 400)
+          const result = await this.evictSession(sid, 'manual', {
             force: Boolean(body?.force),
             ignoreIdleAge: true,
           })
           return json(result)
         }
         if (action === 'evict-workspace') {
-          return json(await this.evictWorkspaceSessions(String(body?.workspaceId || '')))
+          const wid = sanitizeId(body?.workspaceId)
+          if (!wid) return json({ ok: false, error: 'Invalid workspaceId' }, 400)
+          return json(await this.evictWorkspaceSessions(wid))
         }
         if (action === 'prewarm-session') {
-          return json(await this.prewarmSession(String(body?.sessionId || ''), null, 'manual'))
+          const sid = sanitizeId(body?.sessionId)
+          if (!sid) return json({ ok: false, error: 'Invalid sessionId' }, 400)
+          return json(await this.prewarmSession(sid, null, 'manual'))
         }
         if (action === 'pin-session') {
-          const sid = String(body?.sessionId || '')
+          const sid = sanitizeId(body?.sessionId)
+          if (!sid) return json({ ok: false, error: 'Invalid sessionId' }, 400)
           const pinned = Boolean(body?.pinned)
-          if (sid) {
-            if (pinned && !this.state.pinnedSessions.includes(sid)) this.state.pinnedSessions.push(sid)
-            if (!pinned) this.state.pinnedSessions = this.state.pinnedSessions.filter((id) => id !== sid)
-            savePersistedState(this.state)
-            this.recordAudit('pin', `${pinned ? 'Pinned' : 'Unpinned'} session ${sid} in RAM`, { sessionId: sid })
+          if (pinned && !this.state.pinnedSessions.includes(sid)) {
+            if (this.state.pinnedSessions.length >= MAX_PINNED_IDS) {
+              return json({ ok: false, error: `Maximum ${MAX_PINNED_IDS} pinned sessions reached` }, 400)
+            }
+            this.state.pinnedSessions.push(sid)
           }
+          if (!pinned) {
+            this.state.pinnedSessions = this.state.pinnedSessions.filter((id) => id !== sid)
+          }
+          savePersistedState(this.state)
+          this.recordAudit('pin', `${pinned ? 'Pinned' : 'Unpinned'} session ${sid} in RAM`, { sessionId: sid })
           return json({ ok: true, pinnedSessions: this.state.pinnedSessions })
         }
         if (action === 'pin-workspace') {
-          const wid = String(body?.workspaceId || '')
+          const wid = sanitizeId(body?.workspaceId)
+          if (!wid) return json({ ok: false, error: 'Invalid workspaceId' }, 400)
           const pinned = Boolean(body?.pinned)
-          if (wid) {
-            if (pinned) {
-              if (!this.state.pinnedWorkspaces.includes(wid)) this.state.pinnedWorkspaces.push(wid)
-              this.state.manualHibernatedWorkspaces = this.state.manualHibernatedWorkspaces.filter((id) => id !== wid)
-            } else {
-              this.state.pinnedWorkspaces = this.state.pinnedWorkspaces.filter((id) => id !== wid)
+          if (pinned) {
+            const wr = this.svcOf('workspaceRegistry')
+            if (wr && typeof wr.get === 'function' && !wr.get(wid)) {
+              return json({ ok: false, error: 'workspace not found' }, 404)
             }
-            savePersistedState(this.state)
-            if (this.config.autoSortWorkspaces) await this.reorderWorkspaces('pin-workspace')
+            if (!this.state.pinnedWorkspaces.includes(wid)) {
+              if (this.state.pinnedWorkspaces.length >= MAX_PINNED_IDS) {
+                return json({ ok: false, error: `Maximum ${MAX_PINNED_IDS} pinned workspaces reached` }, 400)
+              }
+              this.state.pinnedWorkspaces.push(wid)
+            }
+            this.state.manualHibernatedWorkspaces = this.state.manualHibernatedWorkspaces.filter((id) => id !== wid)
+          } else {
+            this.state.pinnedWorkspaces = this.state.pinnedWorkspaces.filter((id) => id !== wid)
           }
+          savePersistedState(this.state)
+          if (this.config.autoSortWorkspaces) await this.reorderWorkspaces('pin-workspace')
           return json({ ok: true, pinnedWorkspaces: this.state.pinnedWorkspaces })
         }
         if (action === 'wake-workspace') {
-          return json(await this.wakeWorkspace(String(body?.workspaceId || '')))
+          const wid = sanitizeId(body?.workspaceId)
+          if (!wid) return json({ ok: false, error: 'Invalid workspaceId' }, 400)
+          return json(await this.wakeWorkspace(wid))
         }
         if (action === 'hibernate-workspace') {
-          return json(await this.hibernateWorkspace(String(body?.workspaceId || '')))
+          const wid = sanitizeId(body?.workspaceId)
+          if (!wid) return json({ ok: false, error: 'Invalid workspaceId' }, 400)
+          return json(await this.hibernateWorkspace(wid))
         }
         if (action === 'reorder-workspaces') {
           return json({ ok: true, ...(await this.reorderWorkspaces('manual')) })

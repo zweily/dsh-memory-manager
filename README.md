@@ -6,7 +6,7 @@ Session memory manager for **DeepSeek Harness (`dsh`)**. It keeps Host RAM (RSS)
 
 > **Coexistence note:** `dsh-memory-manager` handles **multi-session RAM cleanup and workspace hibernation**. It has a separate role and isolated namespaces from payload/log-size plugins like `dsh-memory-guard` (which blocks oversized tool arguments and vacuums cold `.jsonl.zstd` logs), so both can run together.
 
-![Memory Manager — Overview panel and active/hibernated sidebar](docs/preview-overview.png)
+![Memory Manager — Overview panel and active/hibernated sidebar](https://raw.githubusercontent.com/zweily/dsh-memory-manager/main/docs/preview-overview.png)
 
 *Preview rendered with sample workspace and session data.*
 
@@ -34,7 +34,7 @@ Session memory manager for **DeepSeek Harness (`dsh`)**. It keeps Host RAM (RSS)
    - Searches all workspaces and sessions via `sessionPersistence.list()` first-frame headers, `sessionProjectionCache`, and file `stat`, with zero `.jsonl.zstd` decompression.
    - Four tabs: **Overview**, **Catalog & Workspaces**, **Schedule Prewarm**, and **Policy & Audit**.
 
-![Memory Manager — Workspace ordering and zero-unpack catalog search](docs/preview-catalog.png)
+![Memory Manager — Workspace ordering and zero-unpack catalog search](https://raw.githubusercontent.com/zweily/dsh-memory-manager/main/docs/preview-catalog.png)
 
 ---
 
@@ -95,7 +95,7 @@ dsh plugin --profile desktop remove dsh-memory-manager
 
 `dsh-memory-manager` uses `"platform": "web"` with zero Electron-only dependencies and routes every call through DSH's `/api/memory-manager/*` authenticated transport using document-relative URLs (`api/memory-manager/*`):
 
-- **Subpath reverse proxies:** Works with `dsh --profile web --public-url https://app.example/ui/ --trusted-host app.example` and TLS termination without extra configuration.
+- **Subpath reverse proxies:** Works with `dsh --profile web --public-url https://app.example/ui/ --trusted-host app.example` and TLS termination. Configure your reverse proxy to preserve the external `Host` header (for example `proxy_set_header Host $host` in Nginx); rewriting `Host` to `127.0.0.1:<port>` causes `Origin` vs `Host` and DSH `--trusted-host` checks to return `403`.
 - **Multi-tab & multi-device clients:** Each browser tab registers a separate in-memory `clientId` heartbeat bucket and releases it on `pagehide`, so multiple open tabs or devices merge their active-view and pending-interaction locks instead of overwriting each other.
 - **Custom service data directory:** When running `dsh web` under systemd, Docker, or Windows Service with a custom directory, pass `DSH_HOME` (or `DSH_DATA_PATH`) in the process environment so `memory-manager/{config,state}.json` and `sessions/` resolve against the same home directory.
 
@@ -166,7 +166,7 @@ If `$DSH_HOME/keepalive/registry.json` exists (e.g., from a keepalive plugin), a
 ## Security, Privacy & Known Limitations
 
 - **Zero external telemetry or network calls:** All logic runs locally inside DSH Host and Client.
-- **Authenticated `/api` routes & same-origin defense:** Registers five exact endpoints under `/api/memory-manager/*` (`status`, `catalog`, `heartbeat`, `config`, `action`) via DSH `ctx.connection.fetch.register()`, inheriting DSH signed session-cookie authentication, `trustedHosts`, `Sec-Fetch-Site`, and `owner` principal validation, plus an additional `Origin` vs `Host` check. Read routes accept `GET` only; `heartbeat`, `config`, and `action` accept `POST` JSON bodies only. Client requests use document-relative `api/memory-manager/*` paths (preferring `globalThis.__DSH_TRANSPORT__?.fetch` when present).
+- **Authenticated `/api` routes & same-origin defense:** Registers five exact endpoints under `/api/memory-manager/*` (`status`, `catalog`, `heartbeat`, `config`, `action`) via DSH `ctx.connection.fetch.register()`, inheriting DSH signed session-cookie authentication, `trustedHosts`, `Sec-Fetch-Site`, and `owner` principal validation, plus an `Origin` vs `Host` check that also blocks `Origin: null`. Read routes accept `GET` only; `heartbeat`, `config`, and `action` accept `POST` JSON bodies up to `64 KB` with bounded ID lists, and `config.json` / `state.json` use atomic `0700`/`0600` writes. Client requests use document-relative `api/memory-manager/*` paths (preferring `globalThis.__DSH_TRANSPORT__?.fetch` when present).
 - **Pre-plugin resident sessions:** Sessions already loaded in RAM before `dsh-memory-manager` starts lack a captured `AgentHandle.dispose()` reference and are marked **Pre-plugin** (`untracked`); restart DSH or reopen the session for full unload control.
 - **Host memory scope:** RSS and heap metrics reflect the DSH Host Node.js process, not Chromium renderer memory.
 - **DSH internal hooks:** Safe unloading relies on DSH `0.2.2` internal services (`agentLoop`, `agents`, `sessionController.follow`, `subagents.manager`, `sessionQuery._observations.cache`) with defensive fallbacks and is bounded via `engines.dsh` (`>=0.2.2-rc.1 <0.3.0`).
@@ -193,7 +193,7 @@ npm run pack:check  # Preview npm tarball file list
 
 > **共存说明：** 本插件主要负责**多会话内存回收、定时预热和工作区整理**；社区里的 `dsh-memory-guard` 负责拦截单次超大工具参数和离线瘦身冷日志。两者的插件 ID（`memory-manager`）、HTTP 路由前缀（`/api/memory-manager/*`）、CSS 前缀（`.mm-`）和数据目录（`~/.dsh/memory-manager/`）都完全分开，可以同时安装使用。
 
-![内存管家中文界面预览（示例数据）](docs/preview-overview-zh.png)
+![内存管家中文界面预览（示例数据）](https://raw.githubusercontent.com/zweily/dsh-memory-manager/main/docs/preview-overview-zh.png)
 
 *界面截图使用脱敏示例数据。*
 
@@ -224,7 +224,7 @@ dsh plugin --profile desktop add dsh-memory-manager
 
 桌面端也建议直接在界面「**设置 → 插件 → 添加插件**」里输入 `dsh-memory-manager` 安装。装完重启一次 DeepSeek Harness（或重启 `dsh web` 服务），点击左侧栏「**内存管家**」图标即可打开面板。
 
-- **Web 服务与反代兼容：** 插件全部接口挂载在 DSH 认证路径 `/api/memory-manager/*` 下（通过 `ctx.connection.fetch.register()` 继承签名 Cookie 认证、`trustedHosts` 校验与 `owner` 权限检查），只读接口仅允许 `GET`，变更与心跳接口严格要求 `POST` JSON；前端请求走文档相对路径 `api/memory-manager/*` 并支持多标签页独立 `clientId` 心跳，挂在 `--public-url https://host/ui/` 子路径反代或多端同时访问也能正常工作。若作为系统服务运行在自定义目录，请在服务进程环境变量中设置 `DSH_HOME`（或 `DSH_DATA_PATH`）。
+- **Web 服务与反代兼容：** 插件全部接口挂载在 DSH 认证路径 `/api/memory-manager/*` 下（通过 `ctx.connection.fetch.register()` 继承签名 Cookie 认证、`trustedHosts` 校验与 `owner` 权限检查），只读接口仅允许 `GET`，变更与心跳接口严格要求 `POST` JSON；前端请求走文档相对路径 `api/memory-manager/*` 并支持多标签页独立 `clientId` 心跳，挂在 `--public-url https://host/ui/` 子路径反代或多端同时访问也能正常工作。使用 Nginx/Caddy 等反向代理时请保留原始 `Host` 请求头（例如 Nginx 的 `proxy_set_header Host $host`），如果把 `Host` 改写为 `127.0.0.1:<port>` 会触发 `Origin` 与 `Host` 校验以及 DSH `--trusted-host` 返回 `403`。若作为系统服务运行在自定义目录，请在服务进程环境变量中设置 `DSH_HOME`（或 `DSH_DATA_PATH`）。
 - **旧数据自动迁移：** 首次升级后如果 `~/.dsh/memory-manager/` 里还没有配置，插件会兼容读取 `~/.dsh/memory-guard/` 中的策略与锁定列表，之后修改保存写入 `~/.dsh/memory-manager/`。
 - **可选 `session-query-sqlite` 缓存收紧：** 本插件默认不覆盖宿主的全文检索配置；如果需要收紧 `preparedSessionCacheSize: 2`，可按上方英文说明把对应 YAML 片段加到自己 profile 的 `cordis.patch.yml` 里。
 - **已知限制：** 插件启动前已经加载进内存的会话（标记为「启动前已加载」）没有捕获到卸载句柄，无法直接卸载，重启 DSH 或重新打开该会话后即可受控。

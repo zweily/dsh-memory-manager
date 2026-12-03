@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-manager",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "description": "Session memory manager for DeepSeek Harness: idle live-session unloading with work-state guards, schedule pre-warming, active/hibernated workspace ordering, and zero-unpack catalog search.",
   "icon": "icon.svg",
@@ -51,7 +51,12 @@
   "scripts": {
     "check": "node --check index.js && node --check client.js",
     "test": "node --test tests/memory-manager.test.mjs",
-    "pack:check": "npm pack --dry-run"
+    "pack:check": "npm pack --dry-run",
+    "prepublishOnly": "npm run check && npm test"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   },
   "dsh": {
     "bundle": {
