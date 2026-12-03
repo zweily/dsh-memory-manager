@@ -8,11 +8,32 @@ window.__ModuleLoader__.load({
     const PACKAGE_ID = 'dsh-memory-manager'
     const NS = 'memoryManager'
     const PANEL_ID = 'memory-manager'
+    const API_BASE = 'api/memory-manager'
+
+    function apiFetch(subPath, init = {}) {
+      const carrier = typeof globalThis !== 'undefined' ? globalThis.__DSH_TRANSPORT__?.fetch : undefined
+      const send = typeof carrier === 'function' ? carrier : fetch
+      const cleanSub = String(subPath || '').replace(/^\/+/, '')
+      return send(`${API_BASE}/${cleanSub}`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        ...init,
+      })
+    }
+
+    function createClientId() {
+      try {
+        if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+          return `mm-${crypto.randomUUID()}`
+        }
+      } catch {}
+      return `mm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+    }
 
     const zh = {
       panel: '内存管家',
       title: '内存管家',
-      subtitle: '按需懒加载 · 闲置优雅卸载 · 定时任务提前预热 · 休眠工作区下移保留',
+      subtitle: '按需懒加载 · 闲置自动卸载 · 定时任务提前预热 · 休眠工作区下移保留',
       refresh: '刷新',
       refreshing: '刷新中…',
       'tab.overview': '内存总览',
@@ -47,7 +68,7 @@ window.__ModuleLoader__.load({
       'section.workspaces': '工作区状态与排序（活跃置顶 · 休眠下移保留）',
       'section.sessions': '全量会话零解包检索',
       'section.schedules': '定时任务空闲卸载与触发前预热',
-      'section.config': '内存治理策略配置',
+      'section.config': '内存管理策略配置',
       'section.audit': '最近审计日志',
       'empty.live': '当前没有常驻内存的 Live 会话，内存保持在轻量化状态。',
       'empty.catalog': '没有匹配当前筛选条件的会话。',
@@ -89,7 +110,7 @@ window.__ModuleLoader__.load({
       'prot.grace-period': '刚加载保护',
       'prot.subagent': '子会话',
       'prot.untracked': '启动前已加载',
-      'cfg.enabled': '启用自动内存治理',
+      'cfg.enabled': '启用自动内存清理',
       'cfg.warmWindowDays': '默认活跃工作区窗口（天）',
       'cfg.maxLiveSessions': '常规最大 Live 会话数',
       'cfg.idleEvictMinutes': '常规闲置自动卸载（分钟）',
@@ -168,7 +189,7 @@ window.__ModuleLoader__.load({
       'section.workspaces': 'Workspaces (Active on Top · Hibernated Below)',
       'section.sessions': 'Zero-Unpack Full Session Search',
       'section.schedules': 'Scheduled Idle-Gap Eviction & Pre-Warming',
-      'section.config': 'Memory Governance Policy',
+      'section.config': 'Memory Policy',
       'section.audit': 'Recent Audit Log',
       'empty.live': 'No live sessions resident in memory right now.',
       'empty.catalog': 'No sessions match the current search or filter.',
@@ -210,7 +231,7 @@ window.__ModuleLoader__.load({
       'prot.grace-period': 'Grace period',
       'prot.subagent': 'Subagent',
       'prot.untracked': 'Pre-plugin',
-      'cfg.enabled': 'Enable automatic memory governance',
+      'cfg.enabled': 'Enable automatic memory sweeps',
       'cfg.warmWindowDays': 'Active workspace recency window (days)',
       'cfg.maxLiveSessions': 'Max live sessions (normal level)',
       'cfg.idleEvictMinutes': 'Normal idle eviction timeout (minutes)',
@@ -419,7 +440,7 @@ window.__ModuleLoader__.load({
         loading = true
         emit()
         try {
-          const resp = await fetch(`/memory-manager/status?_=${Date.now()}`, { credentials: 'same-origin' })
+          const resp = await apiFetch(`status?_=${Date.now()}`)
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
           data = await resp.json()
           error = ''
@@ -462,15 +483,12 @@ window.__ModuleLoader__.load({
       }
     }
 
-    async function postJson(path, body) {
-      // DSH WebServer `resource` routes (required for Electron IPC readResource) only allow GET/HEAD.
-      // Encode small JSON payloads in query param `p` over GET with cache-busting timestamp.
-      const sep = path.includes('?') ? '&' : '?'
-      const encoded = encodeURIComponent(JSON.stringify(body || {}))
-      const resp = await fetch(`${path}${sep}p=${encoded}&_=${Date.now()}`, {
-        method: 'GET',
-        credentials: 'same-origin',
-        cache: 'no-store',
+    async function postJson(subPath, body, extraInit = {}) {
+      const resp = await apiFetch(subPath, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body || {}),
+        ...extraInit,
       })
       const json = await resp.json().catch(() => ({}))
       if (!resp.ok) throw new Error(json?.error || `HTTP ${resp.status}`)
@@ -643,7 +661,7 @@ window.__ModuleLoader__.load({
       const loadCatalog = useCallback(async () => {
         setCatalogLoading(true)
         try {
-          const resp = await fetch(`/memory-manager/catalog?_=${Date.now()}`, { credentials: 'same-origin' })
+          const resp = await apiFetch(`catalog?_=${Date.now()}`)
           if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
           setCatalog(await resp.json())
         } catch (err) {
@@ -667,7 +685,7 @@ window.__ModuleLoader__.load({
       const runAction = async (payload, onSuccess) => {
         setBusy(true)
         try {
-          const res = await postJson('/memory-manager/action', payload)
+          const res = await postJson('action', payload)
           if (onSuccess) onSuccess(res)
           await store.refresh()
           if (catalog) await loadCatalog()
@@ -681,7 +699,7 @@ window.__ModuleLoader__.load({
       const openAndWake = async (sessionId, workspaceId, isHibernated) => {
         try {
           if (isHibernated && workspaceId) {
-            await postJson('/memory-manager/action', { action: 'wake-workspace', workspaceId }).catch(() => {})
+            await postJson('action', { action: 'wake-workspace', workspaceId }).catch(() => {})
           }
           openSessionRaw(sessionId)
         } catch (err) {
@@ -693,7 +711,7 @@ window.__ModuleLoader__.load({
         if (!draftCfg) return
         setBusy(true)
         try {
-          const res = await postJson('/memory-manager/config', draftCfg)
+          const res = await postJson('config', draftCfg)
           if (res?.config) setDraftCfg({ ...res.config })
           setBanner({ tone: 'ok', text: t('notice.saved') })
           await store.refresh()
@@ -1392,10 +1410,12 @@ window.__ModuleLoader__.load({
       ctx.effect(() => () => store.stop(), 'memory-manager: status poller')
 
       // Always-on heartbeat directly from ctx.sessions.list so Host knows active views even if icon slot has no hooks
+      const clientId = createClientId()
       let slotActiveIds = []
       let slotPendingIds = []
       let lastSentSig = ''
       let lastSentAt = 0
+      let closingSent = false
       const sendHeartbeat = (force = false) => {
         const mergedActive = new Set([
           ...collectActiveIdsFromSessionsList(ctx.sessions),
@@ -1406,13 +1426,20 @@ window.__ModuleLoader__.load({
         const sig = activeArr.join(',') + '|' + pendingArr.join(',')
         const now = Date.now()
         if (!force && sig === lastSentSig && now - lastSentAt < 10_000) return
+        closingSent = false
         lastSentSig = sig
         lastSentAt = now
-        void postJson('/memory-manager/heartbeat', {
+        void postJson('heartbeat', {
+          clientId,
           activeSessionId: activeArr[0] || '',
           activeSessionIds: activeArr,
           pendingSessionIds: pendingArr,
         }).catch(() => {})
+      }
+      const sendClosingHeartbeat = () => {
+        if (closingSent) return
+        closingSent = true
+        void postJson('heartbeat', { clientId, closing: true }, { keepalive: true }).catch(() => {})
       }
       const onSlotHeartbeat = (aIds, pIds) => {
         slotActiveIds = Array.isArray(aIds) ? aIds : []
@@ -1428,11 +1455,19 @@ window.__ModuleLoader__.load({
             unsub = ctx.sessions.list.subscribe(() => sendHeartbeat(false))
           }
         } catch {}
+        const hasWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+        if (hasWin) {
+          window.addEventListener('pagehide', sendClosingHeartbeat)
+        }
         return () => {
           clearInterval(iv)
+          if (hasWin) {
+            window.removeEventListener('pagehide', sendClosingHeartbeat)
+          }
           if (typeof unsub === 'function') {
             try { unsub() } catch {}
           }
+          sendClosingHeartbeat()
         }
       }, 'memory-manager: heartbeat')
 

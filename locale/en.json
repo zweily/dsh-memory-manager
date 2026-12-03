@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Memory Manager",
-    "description": "Manage DSH session memory lifecycle from the Memory Manager sidebar panel: safe idle session unloading, schedule-aware pre-warming, active/hibernated workspace ordering, and zero-unpack catalog search."
+    "description": "Manage DSH session memory from the Memory Manager sidebar panel: idle session unloading with active-work guards, schedule pre-warming, active/hibernated workspace ordering, and zero-unpack catalog search."
   }
 }

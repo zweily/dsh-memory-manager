@@ -1,11 +1,19 @@
 {
   "name": "dsh-memory-manager",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
-  "description": "Session memory lifecycle manager for DeepSeek Harness: safe idle live-session unloading, schedule-aware pre-warming, active/hibernated workspace ordering, and zero-unpack catalog search.",
+  "description": "Session memory manager for DeepSeek Harness: idle live-session unloading with work-state guards, schedule pre-warming, active/hibernated workspace ordering, and zero-unpack catalog search.",
   "icon": "icon.svg",
   "author": "Weily Zhou",
   "license": "MIT",
+  "homepage": "https://github.com/zweily/dsh-memory-manager#readme",
+  "bugs": {
+    "url": "https://github.com/zweily/dsh-memory-manager/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zweily/dsh-memory-manager.git"
+  },
   "keywords": [
     "deepseek-harness",
     "dsh",
@@ -35,6 +43,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "docs/*.png",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

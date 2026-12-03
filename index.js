@@ -10,8 +10,17 @@ const PREWARM_POLL_CAP_MS = 30 * 60 * 1000
 const AUDIT_LIMIT = 150
 const DISK_STAT_TTL_MS = 60_000
 const HEARTBEAT_TTL_MS = 60_000
+const MAX_HEARTBEAT_CLIENTS = 64
 const BOOT_INIT_DELAY_MS = 8_000
 const REORDER_MIN_INTERVAL_MS = 120_000
+
+export const API_ROUTES = Object.freeze({
+  status: '/api/memory-manager/status',
+  catalog: '/api/memory-manager/catalog',
+  heartbeat: '/api/memory-manager/heartbeat',
+  config: '/api/memory-manager/config',
+  action: '/api/memory-manager/action',
+})
 
 const HARD_WORK_REASONS = new Set([
   'running',
@@ -313,12 +322,7 @@ export class MemoryManagerController {
     this.prewarmInFlight = new Set()
     this.evicting = new Set()
     this.auditLog = []
-    this.heartbeat = {
-      activeSessionId: '',
-      activeSessionIds: new Set(),
-      pendingSessionIds: new Set(),
-      updatedAt: 0,
-    }
+    this.clientHeartbeats = new Map() // clientId -> { clientId, activeSessionId, activeSessionIds: Set, pendingSessionIds: Set, updatedAt }
     this.lastReorderAt = 0
     this.diskStats = new Map()
     this.diskStatsAt = 0
@@ -349,6 +353,60 @@ export class MemoryManagerController {
       return this.ctx && typeof this.ctx.get === 'function' ? this.ctx.get(name) : undefined
     } catch {
       return undefined
+    }
+  }
+
+  pruneHeartbeats(now = Date.now()) {
+    for (const [cid, entry] of this.clientHeartbeats.entries()) {
+      if (!entry || typeof entry.updatedAt !== 'number' || now - entry.updatedAt > HEARTBEAT_TTL_MS) {
+        this.clientHeartbeats.delete(cid)
+      }
+    }
+    if (this.clientHeartbeats.size > MAX_HEARTBEAT_CLIENTS) {
+      const sorted = [...this.clientHeartbeats.entries()].sort((a, b) => a[1].updatedAt - b[1].updatedAt)
+      const excess = sorted.length - MAX_HEARTBEAT_CLIENTS
+      for (let i = 0; i < excess; i += 1) {
+        this.clientHeartbeats.delete(sorted[i][0])
+      }
+    }
+  }
+
+  getAggregatedHeartbeat(now = Date.now()) {
+    this.pruneHeartbeats(now)
+    const activeSessionIds = new Set()
+    const pendingSessionIds = new Set()
+    let activeSessionId = ''
+    let activeUpdatedAt = -1
+    let latestUpdatedAt = 0
+
+    for (const entry of this.clientHeartbeats.values()) {
+      if (entry.updatedAt > latestUpdatedAt) latestUpdatedAt = entry.updatedAt
+      if (entry.activeSessionIds) {
+        for (const sid of entry.activeSessionIds) {
+          if (sid) activeSessionIds.add(sid)
+        }
+      }
+      if (entry.pendingSessionIds) {
+        for (const sid of entry.pendingSessionIds) {
+          if (sid) pendingSessionIds.add(sid)
+        }
+      }
+      if (entry.activeSessionId && entry.updatedAt >= activeUpdatedAt) {
+        activeSessionId = entry.activeSessionId
+        activeUpdatedAt = entry.updatedAt
+      }
+    }
+    if (!activeSessionId && activeSessionIds.size > 0) {
+      activeSessionId = [...activeSessionIds][0]
+    }
+
+    return {
+      activeSessionId,
+      activeSessionIds,
+      pendingSessionIds,
+      updatedAt: latestUpdatedAt,
+      fresh: this.clientHeartbeats.size > 0,
+      clientCount: this.clientHeartbeats.size,
     }
   }
 
@@ -1030,8 +1088,8 @@ export class MemoryManagerController {
     if (this.hasRunningDescendantSubagent(sessionId)) {
       reasons.push('subagent-running')
     }
-    const hbFresh = Date.now() - this.heartbeat.updatedAt <= HEARTBEAT_TTL_MS
-    if (hbFresh && this.heartbeat.pendingSessionIds.has(sessionId)) {
+    const hb = this.getAggregatedHeartbeat()
+    if (hb.fresh && hb.pendingSessionIds.has(sessionId)) {
       reasons.push('pending-interaction')
     }
     return [...new Set(reasons)]
@@ -1082,11 +1140,11 @@ export class MemoryManagerController {
     if ((this.activeFollowers.get(sessionId) || 0) > 0) {
       add('client-following')
     }
-    const hbFresh = now - this.heartbeat.updatedAt <= HEARTBEAT_TTL_MS
-    if (hbFresh && (this.heartbeat.activeSessionId === sessionId || this.heartbeat.activeSessionIds.has(sessionId))) {
+    const hb = context.heartbeat || this.getAggregatedHeartbeat(now)
+    if (hb.fresh && (hb.activeSessionId === sessionId || hb.activeSessionIds.has(sessionId))) {
       add('active-view')
     }
-    if (hbFresh && this.heartbeat.pendingSessionIds.has(sessionId)) {
+    if (hb.fresh && hb.pendingSessionIds.has(sessionId)) {
       add('pending-interaction')
     }
     if (this.state.pinnedSessions.includes(sessionId)) {
@@ -1369,6 +1427,7 @@ export class MemoryManagerController {
         const sessionsSvc = this.svcOf('sessions')
         const liveSessions = sessionsSvc && typeof sessionsSvc.list === 'function' ? sessionsSvc.list() : []
         const archivedSet = new Set(this.svcOf('workspaceRegistry')?.archivedSessionIds || [])
+        const hb = this.getAggregatedHeartbeat(now)
 
         const candidates = []
         for (const s of liveSessions) {
@@ -1382,6 +1441,7 @@ export class MemoryManagerController {
             now,
             scheduleIndex,
             activeWorkReasons,
+            heartbeat: hb,
             // Never bypass minLiveSeconds just because RSS is high — only archived sessions bypass grace period
             ignoreMinLive: archivedSet.has(sid),
           })
@@ -1756,6 +1816,7 @@ export class MemoryManagerController {
     const agentsSvc = this.svcOf('agents')
     const liveList = sessionsSvc && typeof sessionsSvc.list === 'function' ? sessionsSvc.list() : []
     const archivedSet = new Set(this.svcOf('workspaceRegistry')?.archivedSessionIds || [])
+    const hb = this.getAggregatedHeartbeat(now)
 
     const liveSessions = await Promise.all(liveList.map(async (s) => {
       const sid = s.id
@@ -1770,6 +1831,7 @@ export class MemoryManagerController {
         now,
         scheduleIndex,
         activeWorkReasons,
+        heartbeat: hb,
         ignoreMinLive: false,
       })
       const hasHardWork = protections.some(isHardWorkReason)
@@ -1862,11 +1924,12 @@ export class MemoryManagerController {
         nextPrewarmAt: this.nextPrewarmAt ? new Date(this.nextPrewarmAt).toISOString() : null,
       },
       heartbeat: {
-        activeSessionId: this.heartbeat.activeSessionId,
-        activeSessionIds: [...this.heartbeat.activeSessionIds],
+        activeSessionId: hb.activeSessionId,
+        activeSessionIds: [...hb.activeSessionIds],
         followedSessionIds: [...this.activeFollowers.keys()],
-        pendingCount: this.heartbeat.pendingSessionIds.size,
-        fresh: now - this.heartbeat.updatedAt <= HEARTBEAT_TTL_MS,
+        pendingCount: hb.pendingSessionIds.size,
+        clientCount: hb.clientCount,
+        fresh: hb.fresh,
       },
       liveSessions,
       scheduledSessions,
@@ -1957,13 +2020,16 @@ export class MemoryManagerController {
 
   async handleHttp(request) {
     const url = new URL(request.url, 'http://localhost')
-    const subPath = url.pathname.replace(/^\/memory-manager/, '') || '/'
-    const json = (body, status = 200) =>
+    const subPath = url.pathname.startsWith('/api/memory-manager')
+      ? url.pathname.slice('/api/memory-manager'.length) || '/'
+      : ''
+    const json = (body, status = 200, extraHeaders = {}) =>
       new Response(JSON.stringify(body), {
         status,
         headers: {
           'content-type': 'application/json; charset=utf-8',
           'cache-control': 'no-store',
+          ...extraHeaders,
         },
       })
 
@@ -1971,7 +2037,9 @@ export class MemoryManagerController {
     const host = request.headers?.get?.('host')
     if (origin && host && /^https?:\/\//i.test(origin)) {
       try {
-        if (new URL(origin).host.toLowerCase() !== host.toLowerCase()) {
+        const originUrl = new URL(origin)
+        const hostUrl = new URL(`${originUrl.protocol}//${host}`)
+        if (originUrl.host.toLowerCase() !== hostUrl.host.toLowerCase()) {
           return json({ ok: false, error: 'Cross-origin request rejected' }, 403)
         }
       } catch {
@@ -1979,50 +2047,81 @@ export class MemoryManagerController {
       }
     }
 
-    // DSH WebServer `resource` routes (required for Electron IPC readResource) only allow GET/HEAD,
-    // so mutations/heartbeats accept both POST JSON body and GET ?p=<encoded-json>.
-    const readPayload = async () => {
-      const qp = url.searchParams.get('p')
-      if (qp !== null && qp !== '') {
-        try {
-          return JSON.parse(qp)
-        } catch {
-          return {}
-        }
+    const readJsonBody = async () => {
+      const raw = await request.text()
+      if (!raw || !raw.trim()) return {}
+      const parsed = JSON.parse(raw)
+      return parsed && typeof parsed === 'object' ? parsed : {}
+    }
+
+    const parseBodyOr400 = async () => {
+      try {
+        return { ok: true, body: await readJsonBody() }
+      } catch {
+        return { ok: false, response: json({ ok: false, error: 'Invalid JSON body' }, 400) }
       }
-      if (request.method === 'POST') {
-        return await request.json().catch(() => ({}))
-      }
-      return {}
     }
 
     try {
-      if (request.method === 'GET' && (subPath === '/' || subPath === '/status')) {
+      if (subPath === '/' || subPath === '/status') {
+        if (request.method !== 'GET') {
+          return json({ ok: false, error: 'Method not allowed' }, 405, { allow: 'GET' })
+        }
         return json(await this.buildStatusPayload())
       }
-      if (request.method === 'GET' && subPath === '/catalog') {
+      if (subPath === '/catalog') {
+        if (request.method !== 'GET') {
+          return json({ ok: false, error: 'Method not allowed' }, 405, { allow: 'GET' })
+        }
         return json(await this.buildCatalogPayload())
       }
-      if ((request.method === 'POST' || request.method === 'GET') && subPath === '/heartbeat') {
-        const body = await readPayload()
+      if (subPath === '/heartbeat') {
+        if (request.method !== 'POST') {
+          return json({ ok: false, error: 'Method not allowed' }, 405, { allow: 'POST' })
+        }
+        const parsed = await parseBodyOr400()
+        if (!parsed.ok) return parsed.response
+        const body = parsed.body
+        const now = Date.now()
+        const clientId =
+          typeof body?.clientId === 'string' && body.clientId.trim()
+            ? body.clientId.trim().slice(0, 128)
+            : 'default'
+
+        if (body?.closing === true) {
+          this.clientHeartbeats.delete(clientId)
+          this.pruneHeartbeats(now)
+          return json({ ok: true, clientId, clientCount: this.clientHeartbeats.size })
+        }
+
         const activeId = typeof body?.activeSessionId === 'string' ? body.activeSessionId : ''
         const activeIds = new Set(
           Array.isArray(body?.activeSessionIds) ? body.activeSessionIds.filter((s) => typeof s === 'string' && s) : [],
         )
         if (activeId) activeIds.add(activeId)
-        this.heartbeat.activeSessionId = activeId || [...activeIds][0] || ''
-        this.heartbeat.activeSessionIds = activeIds
-        this.heartbeat.pendingSessionIds = new Set(
-          Array.isArray(body?.pendingSessionIds) ? body.pendingSessionIds.filter((s) => typeof s === 'string') : [],
+        const pendingIds = new Set(
+          Array.isArray(body?.pendingSessionIds) ? body.pendingSessionIds.filter((s) => typeof s === 'string' && s) : [],
         )
-        this.heartbeat.updatedAt = Date.now()
+        this.clientHeartbeats.set(clientId, {
+          clientId,
+          activeSessionId: activeId || [...activeIds][0] || '',
+          activeSessionIds: activeIds,
+          pendingSessionIds: pendingIds,
+          updatedAt: now,
+        })
+        this.pruneHeartbeats(now)
         for (const sid of activeIds) {
           this.touchSession(sid)
         }
-        return json({ ok: true })
+        return json({ ok: true, clientId, clientCount: this.clientHeartbeats.size })
       }
-      if ((request.method === 'POST' || request.method === 'GET') && subPath === '/config') {
-        const body = await readPayload()
+      if (subPath === '/config') {
+        if (request.method !== 'POST') {
+          return json({ ok: false, error: 'Method not allowed' }, 405, { allow: 'POST' })
+        }
+        const parsed = await parseBodyOr400()
+        if (!parsed.ok) return parsed.response
+        const body = parsed.body
         this.config = normalizeConfig({ ...this.config, ...(body || {}) })
         saveConfig(this.config)
         this.scheduleNextSweep()
@@ -2033,8 +2132,13 @@ export class MemoryManagerController {
         this.recordAudit('config', 'Updated Memory Manager configuration')
         return json({ ok: true, config: this.config })
       }
-      if ((request.method === 'POST' || request.method === 'GET') && subPath === '/action') {
-        const body = await readPayload()
+      if (subPath === '/action') {
+        if (request.method !== 'POST') {
+          return json({ ok: false, error: 'Method not allowed' }, 405, { allow: 'POST' })
+        }
+        const parsed = await parseBodyOr400()
+        if (!parsed.ok) return parsed.response
+        const body = parsed.body
         const action = String(body?.action || '')
         if (action === 'sweep') {
           const result = await this.runSweep('manual')
@@ -2117,16 +2221,28 @@ export function apply(ctx, config = {}) {
   controller.start()
 
   try {
-    ctx.inject(['webServer'], (c) => {
-      c.effect(
-        () =>
-          c.webServer.register({
-            kind: 'prefix',
-            path: '/memory-manager',
-            resource: (request) => controller.handleHttp(request),
-          }),
-        'memory-manager: web routes',
-      )
+    ctx.inject(['connection'], (c) => {
+      const fetchRegistry = c.connection?.fetch
+      if (!fetchRegistry || typeof fetchRegistry.register !== 'function') return
+      const routes = [
+        { path: API_ROUTES.status, methods: ['GET'], requestBody: 'buffered' },
+        { path: API_ROUTES.catalog, methods: ['GET'], requestBody: 'buffered' },
+        { path: API_ROUTES.heartbeat, methods: ['POST'], requestBody: 'buffered' },
+        { path: API_ROUTES.config, methods: ['POST'], requestBody: 'buffered' },
+        { path: API_ROUTES.action, methods: ['POST'], requestBody: 'buffered' },
+      ]
+      for (const spec of routes) {
+        c.effect(
+          () =>
+            fetchRegistry.register({
+              path: spec.path,
+              methods: spec.methods,
+              requestBody: spec.requestBody,
+              fetch: (request) => controller.handleHttp(request),
+            }),
+          `memory-manager: route ${spec.path}`,
+        )
+      }
     })
   } catch {}
 }

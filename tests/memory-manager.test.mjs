@@ -1,19 +1,21 @@
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DEFAULT_CONFIG, MemoryManagerController, apply, normalizeConfig } from '../index.js'
+import { API_ROUTES, DEFAULT_CONFIG, MemoryManagerController, apply, normalizeConfig } from '../index.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT_DIR = resolve(__dirname, '..')
+const ENDPOINT_SEGMENT_PATTERN = /^[A-Za-z0-9_$.-]+$/
 
 function createMockHarness(services = {}, opts = {}) {
   const listeners = new Map()
   const emitted = []
   const disposers = []
   const registeredRoutes = []
+  const registeredFetchRoutes = new Map()
   let waterfallHandler = opts.waterfallHandler || null
 
   const ctx = {
@@ -30,6 +32,7 @@ function createMockHarness(services = {}, opts = {}) {
         effect(fn) {
           const dispose = fn()
           if (typeof dispose === 'function') disposers.push(dispose)
+          return dispose
         },
       }
       cb(scope)
@@ -37,6 +40,7 @@ function createMockHarness(services = {}, opts = {}) {
     effect(fn) {
       const dispose = fn()
       if (typeof dispose === 'function') disposers.push(dispose)
+      return dispose
     },
     on(event, handler) {
       if (!listeners.has(event)) listeners.set(event, new Set())
@@ -67,6 +71,41 @@ function createMockHarness(services = {}, opts = {}) {
     }
   }
 
+  if (services.connection === undefined && opts.withConnection) {
+    services.connection = {
+      fetch: {
+        register(route) {
+          if (!route || typeof route.path !== 'string' || !route.path.startsWith('/api/')) {
+            throw new Error(`connection: invalid exact Fetch route ${JSON.stringify(route?.path)}`)
+          }
+          const endpoint = route.path.slice('/api/'.length)
+          if (!endpoint || endpoint.split('/').some((seg) => !ENDPOINT_SEGMENT_PATTERN.test(seg))) {
+            throw new Error(`connection: invalid exact Fetch route ${JSON.stringify(route.path)}`)
+          }
+          if (!Array.isArray(route.methods) || route.methods.length === 0) {
+            throw new Error(`connection: exact Fetch route ${JSON.stringify(route.path)} declares no methods`)
+          }
+          if (new Set(route.methods).size !== route.methods.length) {
+            throw new Error(`connection: exact Fetch route ${JSON.stringify(route.path)} repeats a method`)
+          }
+          if (route.requestBody !== 'buffered' && route.requestBody !== 'streaming') {
+            throw new Error(`connection: invalid requestBody ${JSON.stringify(route.requestBody)}`)
+          }
+          if (typeof route.fetch !== 'function') {
+            throw new Error(`connection: route ${JSON.stringify(route.path)} missing fetch handler`)
+          }
+          if (registeredFetchRoutes.has(route.path)) {
+            throw new Error(`connection: exact Fetch route ${JSON.stringify(route.path)} is already registered`)
+          }
+          registeredFetchRoutes.set(route.path, route)
+          return () => {
+            registeredFetchRoutes.delete(route.path)
+          }
+        },
+      },
+    }
+  }
+
   const cleanup = () => {
     while (disposers.length > 0) {
       const fn = disposers.pop()
@@ -76,7 +115,7 @@ function createMockHarness(services = {}, opts = {}) {
     }
   }
 
-  return { ctx, services, emitted, registeredRoutes, cleanup }
+  return { ctx, services, emitted, registeredRoutes, registeredFetchRoutes, cleanup }
 }
 
 function makeSessionServices(initial = []) {
@@ -188,7 +227,11 @@ describe('dsh-memory-manager', () => {
       assert.deepEqual(controller.state.pinnedSessions, ['s-legacy'])
 
       const resp = await controller.handleHttp(
-        new Request('http://localhost/memory-manager/action?p=' + encodeURIComponent(JSON.stringify({ action: 'pin-session', sessionId: 's-new', pinned: true }))),
+        new Request('http://localhost/api/memory-manager/action', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action: 'pin-session', sessionId: 's-new', pinned: true }),
+        }),
       )
       assert.equal(resp.status, 200)
       const body = await resp.json()
@@ -453,7 +496,11 @@ describe('dsh-memory-manager', () => {
       assert.equal(disposedView, true)
 
       const hbResp = await controller.handleHttp(
-        new Request('http://localhost/memory-manager/heartbeat?p=' + encodeURIComponent(JSON.stringify({ activeSessionIds: ['s-hb'] }))),
+        new Request('http://localhost/api/memory-manager/heartbeat', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ clientId: 'tab-1', activeSessionIds: ['s-hb'] }),
+        }),
       )
       assert.equal(hbResp.status, 200)
       const hbBlocked = await controller.evictSession('s-hb', 'idle-timeout', { ignoreIdleAge: true })
@@ -663,60 +710,208 @@ describe('dsh-memory-manager', () => {
     }
   })
 
-  it('serves HTTP routes and rejects mismatched cross-origin requests while permitting Electron IPC requests', async () => {
-    const { ctx, registeredRoutes, cleanup } = createMockHarness({}, { withWebServer: true })
+  it('registers exact authenticated /api/memory-manager/* routes on connection.fetch and enforces strict methods & origins', async () => {
+    const { ctx, registeredRoutes, registeredFetchRoutes, cleanup } = createMockHarness(
+      {},
+      { withConnection: true, withWebServer: true },
+    )
     apply(ctx, { idleEvictMinutes: 25 })
     try {
-      assert.equal(registeredRoutes.length, 1)
-      assert.equal(registeredRoutes[0].path, '/memory-manager')
-      const handler = registeredRoutes[0].resource
+      // Must NOT register unauthenticated webServer routes even when webServer is present
+      assert.equal(registeredRoutes.length, 0)
+      assert.equal(registeredFetchRoutes.size, 5)
+      assert.deepEqual([...registeredFetchRoutes.keys()].sort(), Object.values(API_ROUTES).sort())
+
+      assert.deepEqual(registeredFetchRoutes.get(API_ROUTES.status).methods, ['GET'])
+      assert.deepEqual(registeredFetchRoutes.get(API_ROUTES.catalog).methods, ['GET'])
+      assert.deepEqual(registeredFetchRoutes.get(API_ROUTES.heartbeat).methods, ['POST'])
+      assert.deepEqual(registeredFetchRoutes.get(API_ROUTES.config).methods, ['POST'])
+      assert.deepEqual(registeredFetchRoutes.get(API_ROUTES.action).methods, ['POST'])
+      for (const route of registeredFetchRoutes.values()) {
+        assert.equal(route.requestBody, 'buffered')
+      }
+
+      const dispatch = (path, init) => {
+        const route = registeredFetchRoutes.get(path)
+        assert.ok(route, `missing registered route for ${path}`)
+        return route.fetch(new Request(`http://localhost:3000${path}`, init))
+      }
 
       // Cross-origin rejection
-      const crossRes = await handler(
-        new Request('http://localhost:3000/memory-manager/status', {
-          headers: { origin: 'http://evil.example', host: 'localhost:3000' },
-        }),
-      )
+      const crossRes = await dispatch(API_ROUTES.status, {
+        headers: { origin: 'http://evil.example', host: 'localhost:3000' },
+      })
       assert.equal(crossRes.status, 403)
 
       // Same-origin allowed
-      const sameRes = await handler(
-        new Request('http://localhost:3000/memory-manager/status', {
-          headers: { origin: 'http://localhost:3000', host: 'localhost:3000' },
-        }),
-      )
+      const sameRes = await dispatch(API_ROUTES.status, {
+        headers: { origin: 'http://localhost:3000', host: 'localhost:3000' },
+      })
       assert.equal(sameRes.status, 200)
       const statusBody = await sameRes.json()
       assert.equal(statusBody.config.idleEvictMinutes, 25)
 
-      // Electron IPC readResource (no Origin header) allowed across routes
-      const catRes = await handler(new Request('http://localhost/memory-manager/catalog'))
+      // Explicit default port equivalence allowed (e.g., https://app.example vs app.example:443)
+      const defaultPortRes = await dispatch(API_ROUTES.status, {
+        headers: { origin: 'https://app.example', host: 'app.example:443' },
+      })
+      assert.equal(defaultPortRes.status, 200)
+
+      // Electron IPC / no Origin header allowed
+      const catRes = await dispatch(API_ROUTES.catalog)
       assert.equal(catRes.status, 200)
       const catBody = await catRes.json()
       assert.equal(Array.isArray(catBody.sessions), true)
 
-      const cfgRes = await handler(
-        new Request('http://localhost/memory-manager/config?p=' + encodeURIComponent(JSON.stringify({ idleEvictMinutes: 55 }))),
+      // Disallow GET ?p=... mutations and wrong HTTP methods with 405
+      const getActRes = await registeredFetchRoutes.get(API_ROUTES.action).fetch(
+        new Request('http://localhost/api/memory-manager/action?p=' + encodeURIComponent(JSON.stringify({ action: 'sweep' }))),
       )
+      assert.equal(getActRes.status, 405)
+      assert.equal(getActRes.headers.get('allow'), 'POST')
+
+      const getCfgRes = await registeredFetchRoutes.get(API_ROUTES.config).fetch(
+        new Request('http://localhost/api/memory-manager/config?p=' + encodeURIComponent(JSON.stringify({ idleEvictMinutes: 55 }))),
+      )
+      assert.equal(getCfgRes.status, 405)
+      assert.equal(getCfgRes.headers.get('allow'), 'POST')
+
+      const getHbRes = await registeredFetchRoutes.get(API_ROUTES.heartbeat).fetch(
+        new Request('http://localhost/api/memory-manager/heartbeat?p=' + encodeURIComponent(JSON.stringify({ activeSessionIds: ['s-1'] }))),
+      )
+      assert.equal(getHbRes.status, 405)
+      assert.equal(getHbRes.headers.get('allow'), 'POST')
+
+      const postStatusRes = await dispatch(API_ROUTES.status, { method: 'POST', body: '{}' })
+      assert.equal(postStatusRes.status, 405)
+      assert.equal(postStatusRes.headers.get('allow'), 'GET')
+
+      // Malformed JSON returns 400
+      const badJsonRes = await dispatch(API_ROUTES.config, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{bad json',
+      })
+      assert.equal(badJsonRes.status, 400)
+
+      // Standard POST config & action
+      const cfgRes = await dispatch(API_ROUTES.config, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ idleEvictMinutes: 55 }),
+      })
       assert.equal(cfgRes.status, 200)
       assert.equal((await cfgRes.json()).config.idleEvictMinutes, 55)
 
-      const resetRes = await handler(
-        new Request('http://localhost/memory-manager/action?p=' + encodeURIComponent(JSON.stringify({ action: 'reset-config' }))),
-      )
+      const resetRes = await dispatch(API_ROUTES.action, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'reset-config' }),
+      })
       assert.equal(resetRes.status, 200)
       assert.equal((await resetRes.json()).config.idleEvictMinutes, DEFAULT_CONFIG.idleEvictMinutes)
     } finally {
       cleanup()
     }
+    assert.equal(registeredFetchRoutes.size, 0)
   })
 
-  it('satisfies package, coexistence, and artwork hygiene requirements', () => {
+  it('buckets client heartbeats by clientId across tabs, releases on closing, and prunes expired TTL entries', async () => {
+    const sA = makeAgentSession('s-a')
+    const sB = makeAgentSession('s-b')
+    const sPend = makeAgentSession('s-pend')
+    const { sessionsSvc, agentsSvc, sessions, agents } = makeSessionServices([sA, sB, sPend])
+    const disposed = []
+    const { ctx, cleanup } = createMockHarness({ sessions: sessionsSvc, agents: agentsSvc })
+    const controller = new MemoryManagerController(ctx)
+    controller.start()
+    try {
+      for (const item of [sA, sB, sPend]) {
+        controller.trackHandle(
+          item.id,
+          async () => {
+            disposed.push(item.id)
+            sessions.delete(item.id)
+            agents.delete(item.id)
+          },
+          'test',
+          item.agent,
+        )
+      }
+
+      const sendHb = (payload) =>
+        controller.handleHttp(
+          new Request('http://localhost/api/memory-manager/heartbeat', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          }),
+        )
+
+      const r1 = await sendHb({
+        clientId: 'tab-a',
+        activeSessionId: 's-a',
+        activeSessionIds: ['s-a'],
+        pendingSessionIds: ['s-pend'],
+      })
+      assert.equal(r1.status, 200)
+      assert.equal((await r1.json()).clientCount, 1)
+
+      const r2 = await sendHb({
+        clientId: 'tab-b',
+        activeSessionId: 's-b',
+        activeSessionIds: ['s-b'],
+        pendingSessionIds: [],
+      })
+      assert.equal(r2.status, 200)
+      assert.equal((await r2.json()).clientCount, 2)
+
+      const stRes = await controller.handleHttp(new Request('http://localhost/api/memory-manager/status'))
+      const stBody = await stRes.json()
+      assert.equal(stBody.heartbeat.clientCount, 2)
+      assert.equal(stBody.heartbeat.fresh, true)
+      assert.equal(stBody.heartbeat.pendingCount, 1)
+      assert.deepEqual([...stBody.heartbeat.activeSessionIds].sort(), ['s-a', 's-b'])
+
+      // Both tabs' active sessions and tab-a's pending session are protected simultaneously
+      assert.match((await controller.evictSession('s-a', 'idle', { ignoreIdleAge: true })).skipped, /active-view/)
+      assert.match((await controller.evictSession('s-b', 'idle', { ignoreIdleAge: true })).skipped, /active-view/)
+      assert.match((await controller.evictSession('s-pend', 'idle', { ignoreIdleAge: true })).skipped, /pending-interaction/)
+
+      // Closing tab-a releases s-a and s-pend immediately while leaving tab-b protected
+      const closeRes = await sendHb({ clientId: 'tab-a', closing: true })
+      assert.equal(closeRes.status, 200)
+      assert.equal((await closeRes.json()).clientCount, 1)
+
+      assert.equal((await controller.evictSession('s-a', 'idle', { ignoreIdleAge: true })).ok, true)
+      assert.equal((await controller.evictSession('s-pend', 'idle', { ignoreIdleAge: true })).ok, true)
+      assert.match((await controller.evictSession('s-b', 'idle', { ignoreIdleAge: true })).skipped, /active-view/)
+
+      // Backdate tab-b past HEARTBEAT_TTL_MS (60s) -> pruned cleanly
+      controller.clientHeartbeats.get('tab-b').updatedAt = Date.now() - 61_000
+      const stRes2 = await controller.handleHttp(new Request('http://localhost/api/memory-manager/status'))
+      const stBody2 = await stRes2.json()
+      assert.equal(stBody2.heartbeat.clientCount, 0)
+      assert.equal(stBody2.heartbeat.fresh, false)
+      assert.equal((await controller.evictSession('s-b', 'idle', { ignoreIdleAge: true })).ok, true)
+      assert.deepEqual(disposed.sort(), ['s-a', 's-b', 's-pend'])
+    } finally {
+      controller.stop()
+      cleanup()
+    }
+  })
+
+  it('satisfies package, coexistence, transport, and artwork hygiene requirements', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT_DIR, 'package.json'), 'utf8'))
     assert.equal(pkg.name, 'dsh-memory-manager')
+    assert.equal(pkg.version, '0.2.1')
     assert.notEqual(pkg.private, true)
     assert.equal(pkg.license, 'MIT')
     assert.equal(pkg.icon, 'icon.svg')
+    assert.equal(pkg.repository?.type, 'git')
+    assert.equal(pkg.repository?.url, 'git+https://github.com/zweily/dsh-memory-manager.git')
+    assert.equal(pkg.homepage, 'https://github.com/zweily/dsh-memory-manager#readme')
+    assert.equal(pkg.bugs?.url, 'https://github.com/zweily/dsh-memory-manager/issues')
     assert.ok(pkg.engines?.dsh)
     assert.ok(pkg.engines?.node)
     assert.equal(pkg.exports?.['.'], './index.js')
@@ -727,10 +922,21 @@ describe('dsh-memory-manager', () => {
     assert.doesNotMatch(patchYml, /session-query-sqlite/)
     assert.doesNotMatch(patchYml, /memory-guard/)
 
+    const indexJs = readFileSync(join(ROOT_DIR, 'index.js'), 'utf8')
+    assert.doesNotMatch(indexJs, /webServer/)
+
     const clientJs = readFileSync(join(ROOT_DIR, 'client.js'), 'utf8')
     assert.match(clientJs, /id:\s*['"]dsh-memory-manager['"]/)
     assert.doesNotMatch(clientJs, /\/memory-guard/)
     assert.doesNotMatch(clientJs, /\.mg-|'mg-/)
+    assert.match(clientJs, /['"]api\/memory-manager['"]/)
+    assert.doesNotMatch(clientJs, /['"]\/memory-manager/)
+    assert.doesNotMatch(clientJs, /['"]\/api\/memory-manager/)
+    assert.doesNotMatch(clientJs, /[?&]p=/)
+    assert.match(clientJs, /__DSH_TRANSPORT__/)
+    assert.match(clientJs, /method:\s*['"]POST['"]/)
+    assert.match(clientJs, /\bclientId\b/)
+    assert.match(clientJs, /\bpagehide\b/)
 
     const iconSvg = readFileSync(join(ROOT_DIR, 'icon.svg'), 'utf8')
     assert.match(iconSvg, /width="36"/)
@@ -743,6 +949,29 @@ describe('dsh-memory-manager', () => {
     })
     for (const r of rectDims) {
       assert.ok(r.w < 28 && r.h < 28, `unexpected full-bleed background rect: ${r.w}x${r.h}`)
+    }
+
+    // Verify README local preview images exist, stay compact, and are included in package.json#files while promo stays excluded
+    const filesList = Array.isArray(pkg.files) ? pkg.files : []
+    assert.ok(filesList.includes('docs/*.png'), 'package.json#files must include docs/*.png')
+    assert.equal(filesList.some((entry) => /^promo(\/|$)/i.test(entry)), false, 'promo directory must not be published in npm tarball')
+    const gitignore = readFileSync(join(ROOT_DIR, '.gitignore'), 'utf8')
+    assert.match(gitignore, /^promo\/$/m, '.gitignore must exclude promo/ from the public repository')
+
+    const readme = readFileSync(join(ROOT_DIR, 'README.md'), 'utf8')
+    assert.match(readme, /--profile web/)
+    assert.match(readme, /--profile desktop/)
+    assert.match(readme, /\/api\/memory-manager/)
+    const localImages = [...readme.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)]
+      .map((m) => m[1].trim())
+      .filter((dest) => !/^https?:\/\//i.test(dest))
+    assert.ok(localImages.length >= 3, 'README.md should embed sanitized preview images')
+    for (const relPath of localImages) {
+      const fullPath = join(ROOT_DIR, ...relPath.split('/'))
+      assert.equal(existsSync(fullPath), true, `missing README image: ${relPath}`)
+      const sizeBytes = statSync(fullPath).size
+      assert.ok(sizeBytes > 0 && sizeBytes < 512 * 1024, `README image ${relPath} size (${sizeBytes}) must be < 512 KB`)
+      assert.ok(relPath.startsWith('docs/') && relPath.endsWith('.png'), `README image ${relPath} should match docs/*.png`)
     }
   })
 })

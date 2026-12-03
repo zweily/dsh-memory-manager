@@ -2,9 +2,17 @@
 
 All notable changes to `dsh-memory-manager` are documented in this file.
 
+## 0.2.1 (2026-11-29)
+
+- **Authenticated `/api` routes for Desktop and Web service**: Replaced the unauthenticated `webServer.register('/memory-manager')` prefix route with five exact routes under `/api/memory-manager/*` (`status`, `catalog`, `heartbeat`, `config`, `action`) registered via DSH `ctx.connection.fetch.register()`, inheriting DSH signed session-cookie authentication, `trustedHosts` / `Origin` / `Sec-Fetch-Site` checks, and `owner` principal validation.
+- **Strict `POST`-only JSON mutations**: Removed the `GET ?p=...` mutation/heartbeat fallback; `heartbeat`, `config`, and `action` now accept `POST` JSON bodies only and return `405` on disallowed methods or `400` on malformed JSON.
+- **Reverse-proxy subpath & transport compatibility**: Switched client requests in `client.js` to document-relative `api/memory-manager/*` paths (preferring `globalThis.__DSH_TRANSPORT__?.fetch` when present) so both Electron Desktop (`dsh-app://app/`) and `dsh --profile web` behind subpath proxies (e.g., `--public-url https://host/ui/`) resolve correctly.
+- **Multi-tab / multi-device heartbeat bucketing**: Bucketed client heartbeats by per-tab `clientId` with TTL pruning and `pagehide`/teardown `closing: true` cleanup so concurrent browser tabs or devices merge active-view and pending-interaction locks instead of overwriting each other.
+- **Documentation & promotional asset updates**: Clarified Web service vs Desktop installation steps (Desktop plugin UI vs quitting Desktop before `dsh plugin --profile desktop`) across `README.md` and `promo/`.
+
 ## 0.2.0 (2026-11-28)
 
-- **Renamed for public DSH Plugin Market release & coexistence**: Renamed package from `@local/dsh-memory-guard` to `dsh-memory-manager`, changed Cordis plugin ID to `memory-manager`, HTTP prefix to `/memory-manager`, CSS classes to `.mm-*`, and data directory to `~/.dsh/memory-manager/` (with automatic read-only fallback from legacy `~/.dsh/memory-guard/` so existing settings and pinned states migrate seamlessly). This eliminates collisions with `dsh-memory-guard` (log-vacuum & tool-arg guard).
+- **Renamed for public DSH Plugin Market release & coexistence**: Renamed package from `@local/dsh-memory-guard` to `dsh-memory-manager`, changed Cordis plugin ID to `memory-manager`, legacy HTTP prefix `/memory-manager` (superseded in `0.2.1` by `/api/memory-manager/*`), CSS classes to `.mm-*`, and data directory to `~/.dsh/memory-manager/` (with automatic read-only fallback from legacy `~/.dsh/memory-guard/` so existing settings and pinned states migrate seamlessly). This eliminates collisions with `dsh-memory-guard` (log-vacuum & tool-arg guard).
 - **Removed silent host override**: Removed the bundled `session-query-sqlite` override from `cordis.patch.yml` so installing this plugin never silently disables full-text search for other users; documented as an optional profile-level tuning snippet in `README.md`.
 - **Same-origin HTTP guard**: Added safe HTTP `Origin` vs `Host` validation on `/memory-manager/*` while preserving Electron IPC `readResource` compatibility.
 - **Market metadata, artwork & docs**: Added `MIT` `LICENSE`, `engines.dsh` (`>=0.2.2-rc.1 <0.3.0`) and `engines.node` (`>=22.19.0`), top-level `icon` field, redesigned transparent `36×36` `icon.svg`, and full bilingual `README.md`.
